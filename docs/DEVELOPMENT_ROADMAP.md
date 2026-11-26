@@ -1,10 +1,10 @@
 # PingIT – Development Roadmap
 
-Status: **Revision 3 — portfolio scope** · Last updated 2026-11-24.
+Status: **Revision 3 — portfolio scope** · Last updated 2026-11-27 (geofencing feasibility test moved to a gate before Phase 5).
 
 **Rules**
-1. Phase 0 is a **mandatory gate**. No main application code until `docs/PHASE0_FINDINGS.md` exists and you approve it.
-2. Use the plain Expo implementation first. **No custom native module** unless Phase 0 documents a limitation and you approve a module as a separate decision.
+1. The **Location Feasibility Gate** is **mandatory immediately before Phase 5 (Location Reminders)**. Location-reminder implementation **must not begin** until the geofencing feasibility test has **passed** and you have approved `docs/GEOFENCING_FINDINGS.md`. The gate does **not** block Phases 1–4.
+2. Use the plain Expo implementation first. **No custom native module** unless physical-device testing documents a limitation and you approve a module as a separate decision.
 3. Backend showcase features (households, claims, Channels, Oban, OTP) come **before** the hardest mobile work, so the core portfolio evidence exists even if device limits constrain the location features.
 
 Repository layout:
@@ -13,31 +13,12 @@ server/   Phoenix app (+ Dockerfile)
 mobile/   Expo app (TypeScript)
 shared/   openapi/ · types/ (generated TS) · test-vectors/ (recurrence) · fixtures/places/ · fixtures/ai-eval/
 loadtest/ k6 scripts + results
-spikes/   Phase 0 throwaway PoC (not reused as production code)
+spikes/   throwaway geofencing PoC for the Location Feasibility Gate (not reused as production code)
 docs/     specs, findings, performance report
 docker-compose.yml · README.md
 ```
 
 ---
-
-## Phase 0: Mobile Feasibility Proof of Concept (mandatory gate)
-
-A minimal Expo dev build with local SQLite, **no backend**, and hard-coded test stores placed near the tester (generated coordinates).
-
-Questions to answer:
-| # | Question | Test |
-|---|---|---|
-| Q1 | Do local time notifications fire when the app is closed? | One-off + repeating triggers; app backgrounded, swiped away, device locked; Android with and without exact-alarm permission; Doze (`adb shell dumpsys deviceidle force-idle`) |
-| Q2 | Does geofencing work when the app is backgrounded? | 5–20 test-store regions at 150 m; walk tests; record enter latency and misses |
-| Q3 | Does geofencing work after the process is terminated? | Android: swipe away, system kill, `am force-stop`; iOS (if available): swipe away vs system termination. Also after reboot |
-| Q4 | How do Android and iOS differ? | Same matrix on both (iOS only if a device and Apple Developer membership are available) |
-| Q5 | Can nearby stores be refreshed while travelling? | Refresh region EXIT → re-plan from local SQLite in the background; verify the new region set; record the max usable radius |
-| Q6 | Do notification actions work in the background? | Done / Snooze / "I'll get it" with the app backgrounded and terminated |
-| Q7 | Offline? | Airplane mode with preloaded data: time and geofence notifications still fire |
-
-Deliverable: **`docs/PHASE0_FINDINGS.md`** with a results table per question, device models and OS versions, Expo SDK version, logs/screenshots, the limitations found, and recommended fallbacks. It also updates the [C]/[A]/[V] tags in all docs, and may propose a native module (with justification) for a separate decision.
-
-Exit: you approve the findings and the final scope.
 
 ## Phase 1: Foundations
 - `docker-compose.yml` (Postgres, Phoenix dev), `.env.example`, seeds.
@@ -54,8 +35,17 @@ Exit: you approve the findings and the final scope.
 - Recurrence subset as pure functions + StreamData properties + shared vectors (ExUnit and Jest).
 - Mobile: outbox, delta sync, repeating-trigger + rolling-window scheduler, exact-alarm capability flow, acks, actionable notifications, notification events.
 - Tests: optimistic-lock conflicts, idempotent replay race, sync-ordering concurrency test.
+- **Physical iPhone tests of local time-based notifications** (simulator results don't count), using an Expo development build:
 
-**Exit:** time reminders work offline per the Phase 0 behaviour; concurrency suite green.
+| # | Question | Test |
+|---|---|---|
+| N1 | Do local time notifications fire when the app is closed? | One-off + repeating triggers; app backgrounded, swiped away, device locked; also after reboot, after edit and after completion |
+| N2 | Do notification actions work? | Done / Snooze with the app backgrounded and terminated; record whether an action must open the app (this also affects "I'll get it", ARCHITECTURE §7.6) |
+| N3 | Offline? | Airplane mode with preloaded data: time notifications still fire |
+
+Android equivalents (with and without exact-alarm permission; Doze via `adb shell dumpsys deviceidle force-idle`) run only if Android hardware is available.
+
+**Exit:** time reminders work offline, with N1–N3 results from a physical iPhone recorded (device model, iOS version, Expo SDK version) and limitations documented; concurrency suite green.
 
 ## Phase 3: AI Interpretation with Oban
 - Interpretation context, Gemini adapter (Req + structured output), versioned prompts, allowlists, Ecto validation, repair attempt.
@@ -75,13 +65,37 @@ Exit: you approve the findings and the final scope.
 
 **Exit:** concurrency suite reliably green across repeated CI runs; two-phone demo of a live claim.
 
+## Location Feasibility Gate (mandatory, immediately before Phase 5)
+
+Runs after Phase 4 and any other work scheduled before location reminders. **No Phase 5 implementation, backend or mobile, begins until this gate passes.**
+
+A minimal throwaway Expo **development build** (not Expo Go) with local SQLite, **no backend**, and hard-coded test stores placed near the tester (generated coordinates), run on a **physical iPhone**. Simulator or simulated-location results don't count.
+
+Privacy: the PoC must not transmit coordinates anywhere and must not log them beyond local test output. Coordinates, including the tester's home area, must not appear in committed files, findings, logs or screenshots.
+
+Questions to answer:
+| # | Question | Test |
+|---|---|---|
+| G1 | Does geofencing work when the app is backgrounded? | 5–20 test-store regions at 150 m; walk tests; record enter latency and misses |
+| G2 | Does geofencing work after the process is terminated? | Swipe away vs system termination; also after reboot |
+| G3 | Can nearby stores be refreshed while travelling? | Refresh region EXIT → re-plan from local SQLite in the background; verify the new region set stays within the iOS limit of 20; record the max usable radius |
+| G4 | Do actions on geofence-triggered notifications work? | Done / Snooze / "I'll get it" with the app backgrounded and terminated |
+| G5 | Offline? | Airplane mode with preloaded data: geofence notifications still fire |
+| G6 | How does Android differ? | Same matrix, including swipe away, system kill and `am force-stop`, only if Android hardware is available; otherwise Android behaviour stays marked [V] |
+
+Deliverable: **`docs/GEOFENCING_FINDINGS.md`** with a results table per question, device model and iOS version, Expo SDK version, logs/screenshots (no coordinates), the limitations found, recommended fallbacks, and an explicit **PASS** or **FAIL**. It also updates the location-related [C]/[A]/[V] tags in all docs, and may propose a native module (with justification) for a separate decision.
+
+**Pass:** the pass criteria are agreed with you and written down **before** testing. As a minimum, a backgrounded app on a physical iPhone must deliver a local notification on entering a monitored test region (G1). You must approve the PASS result, including a fallback for every limitation found.
+
+**Fail:** Phase 5 does not start. Fix and retest, or bring a proposal (changed scope or approach, or a native module) for a separate decision; the gate must still pass.
+
 ## Phase 5: Location Reminders with Fixture Places
 - Places context: `Fixture` provider (curated JSON + `mix geo.places.generate`), category mappings, area cache, emulated 20-result cap + concurrent quadrant subdivision under Task.Supervisor, `FetchPlacesArea` worker.
 - Saved places and specific-place reminders.
-- Mobile: permission flows, geofence task, pure-function Planner (Jest-tested), refresh region, cooldowns, re-registration strategy from Phase 0, heartbeat; shared reminders included on the designated device.
+- Mobile: permission flows, geofence task, pure-function Planner (Jest-tested), refresh region, cooldowns, re-registration strategy from the gate findings, heartbeat; shared reminders included on the designated device.
 - Optional: `Places.Google` adapter with field masks and the 28-day coordinate purge.
 
-**Exit:** "buy milk" triggers near generated test stores in a field test; limitations match the Phase 0 findings.
+**Exit:** "buy milk" triggers near generated test stores in a field test; limitations match the gate findings.
 
 ## Phase 6: Reliability and Failure Recovery
 - Maintenance crons (batched purges), Lifeline/Pruner configuration demo, telemetry events + LiveDashboard metrics.
@@ -98,7 +112,7 @@ Exit: you approve the findings and the final scope.
 **Exit:** `docs/PERFORMANCE_REPORT.md` with **measured** results, environment details and conclusions.
 
 ## Phase 8: Portfolio Packaging
-- README: purpose, architecture diagram (Mermaid), supervision tree, context map, ER diagram, key Elixir/Phoenix decisions and trade-offs, how concurrency is guaranteed, Oban configuration, test strategy, measured performance summary, known limitations (from Phase 0), honest scope notes.
+- README: purpose, architecture diagram (Mermaid), supervision tree, context map, ER diagram, key Elixir/Phoenix decisions and trade-offs, how concurrency is guaranteed, Oban configuration, test strategy, measured performance summary, known limitations (from physical-device testing), honest scope notes.
 - Docker setup instructions; a 15-minute reviewer demo script.
 - Optional: LiveView demo console (run a claim race with N simulated users, toggle fault injection, watch the activity feed and Oban queues live).
 - Optional: low-cost demo deployment; short demo video.
@@ -107,4 +121,4 @@ Exit: you approve the findings and the final scope.
 ---
 
 ## Effort Notes
-Phases 1–4 deliver the core backend portfolio evidence. Phase 5 depends most on Phase 0 results. If device limits are severe, Phase 5 ships with documented constraints instead of native work, unless you approve a native module.
+Phases 1–4 deliver the core backend portfolio evidence. Phase 5 depends on the Location Feasibility Gate. If the gate passes with limitations, Phase 5 ships with those documented constraints and approved fallbacks instead of native work, unless you approve a native module. If the gate fails, Phase 5 does not start.

@@ -5,9 +5,9 @@ Status: **Revision 3 — portfolio scope, pending final approval** · Last updat
 ### Status legend (used in all docs)
 | Tag | Meaning |
 |---|---|
-| **[C] Confirmed** | Stated in current vendor/platform documentation (checked 2026-11-24; sources in ARCHITECTURE.md §16). Still re-checked on real devices in Phase 0. |
+| **[C] Confirmed** | Stated in current vendor/platform documentation (checked 2026-11-24; sources in ARCHITECTURE.md §16). Still re-checked on real devices (time notifications in roadmap Phase 2; geofencing at the Location Feasibility Gate). |
 | **[A] Assumption** | Our design hypothesis. Reasonable, but unproven for this project. |
-| **[V] Verify** | Unknown or uncertain. Resolved by a Phase 0 test or a spike before we depend on it. |
+| **[V] Verify** | Unknown or uncertain. Resolved by a physical-device test or a spike before we depend on it. |
 
 ---
 
@@ -109,9 +109,9 @@ Email + password registration and login; password reset via email (local dev mai
 
 ## 8. Non-Goals
 
-App-store release · production hosting · legal/compliance programmes · social login · continuous location tracking · web client for end users · custom native modules (unless Phase 0 proves they're needed **and** you approve) · Redis/Kafka · microservices.
+App-store release · production hosting · legal/compliance programmes · social login · continuous location tracking · web client for end users · custom native modules (unless physical-device testing proves they're needed **and** you approve) · Redis/Kafka · microservices.
 
-## 9. Platform Constraints (to be confirmed in Phase 0)
+## 9. Platform Constraints (to be confirmed by physical-device testing)
 
 | Constraint | Status |
 |---|---|
@@ -128,4 +128,4 @@ App-store release · production hosting · legal/compliance programmes · social
 - Concurrency tests prove single-winner claims across repeated runs.
 - Failure-injection demo shows retries, snoozing, circuit breaking and recovery.
 - Performance report contains **actual measured numbers** with hardware and method.
-- Phase 0 findings document real device behaviour on Android (and iOS if hardware/account allows).
+- Physical-device findings document real iPhone behaviour (time notifications; geofencing from the Location Feasibility Gate), plus Android if hardware allows.
