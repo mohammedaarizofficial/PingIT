@@ -1,0 +1,35 @@
+# PingIT local development services.
+# Run from the repository root:
+#   docker compose --env-file .env -f infrastructure/compose.yaml up -d
+name: pingit
+
+services:
+  postgres:
+    image: postgres:18
+    container_name: pingit-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pingit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is not set. Define it in .env and pass --env-file .env}
+      POSTGRES_DB: ${POSTGRES_DB:-pingit_dev}
+    ports:
+      # Loopback only: not reachable from the local network.
+      - "127.0.0.1:5432:5432"
+    volumes:
+      # PostgreSQL 18 images keep data in a version-specific subdirectory
+      # of this path, so mount the parent, not .../data.
+      - pingit_postgres_data:/var/lib/postgresql
+    healthcheck:
+      # -h forces TCP, so the temporary socket-only server used during
+      # first-time initialisation is not reported as healthy.
+      # $$ defers expansion to the container shell.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  pingit_postgres_data:
+    # Explicit name prevents Compose adding a project prefix.
+    name: pingit_postgres_data
