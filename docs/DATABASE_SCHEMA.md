@@ -1,4 +1,4 @@
-# GeoReminder – Database Schema
+# PingIT – Database Schema
 
 Status: **Revision 3 — portfolio scope** · Last updated 2026-11-24 · Tags [C]/[A]/[V] per PRODUCT_SPEC.md.
 

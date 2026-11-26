@@ -1,4 +1,4 @@
-# GeoReminder – Architecture
+# PingIT – Architecture
 
 Status: **Revision 3 — portfolio scope** · Last updated 2026-11-24
 No application code exists. Tags **[C]/[A]/[V]** are defined in PRODUCT_SPEC.md and sourced in §16.

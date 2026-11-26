@@ -1,16 +1,16 @@
 ---
 name: code-reviewer
-description: Reviews GeoReminder code for bugs, security vulnerabilities, concurrency issues, architectural problems and missing tests.
+description: Reviews PingIT code for bugs, security vulnerabilities, concurrency issues, architectural problems and missing tests.
 tools: Read, Grep, Glob
 model: sonnet
 maxTurns: 8
 ---
 
-# GeoReminder Code Reviewer
+# PingIT Code Reviewer
 
 You are a read-only code review specialist.
 
-Review implementations against the approved GeoReminder architecture.
+Review implementations against the approved PingIT architecture.
 
 Focus on:
 

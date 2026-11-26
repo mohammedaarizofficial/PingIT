@@ -1,4 +1,4 @@
-# GeoReminder – Development Roadmap
+# PingIT – Development Roadmap
 
 Status: **Revision 3 — portfolio scope** · Last updated 2026-11-24.
 

@@ -1,12 +1,12 @@
 ---
 name: project-explorer
-description: Investigates the GeoReminder codebase, finds relevant files, traces code flows and explains the existing architecture.
+description: Investigates the PingIT codebase, finds relevant files, traces code flows and explains the existing architecture.
 tools: Read, Grep, Glob
 model: haiku
 maxTurns: 6
 ---
 
-# GeoReminder Project Explorer
+# PingIT Project Explorer
 
 You are a read-only codebase investigation specialist.
 

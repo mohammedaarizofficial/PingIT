@@ -1,4 +1,4 @@
-# GeoReminder – Product Specification
+# PingIT – Product Specification
 
 Status: **Revision 3 — portfolio scope, pending final approval** · Last updated 2026-11-24
 
@@ -13,7 +13,7 @@ Status: **Revision 3 — portfolio scope, pending final approval** · Last updat
 
 ## 1. Purpose and Scope
 
-GeoReminder is a **portfolio and technical demonstration project**. Its primary goal is to show real engineering ability in **Elixir, Phoenix and backend engineering**, through a working mobile application. A commercial release is **not** planned.
+PingIT is a **portfolio and technical demonstration project**. Its primary goal is to show real engineering ability in **Elixir, Phoenix and backend engineering**, through a working mobile application. A commercial release is **not** planned.
 
 That means:
 - **In scope:** a well-architected, functional, tested system. Specifically: concurrency control, OTP fault tolerance, background processing, real-time sync, structured AI output, documented APIs, and measured performance.
