@@ -71,9 +71,9 @@ config :phoenix, :filter_parameters, ["password", "token", "reset_token", "email
 
 # Password hashing: Argon2id. Dev and prod share these values.
 # m_cost is an exponent of two in KiB (memory = 2^m_cost KiB): 15 -> 32768 KiB = 32 MiB.
-# t_cost 2 and parallelism 1 are the OWASP minimums for Argon2id at this memory
-# size. They are NOT benchmarked production-final values and should be tuned
-# against the production hardware before launch.
+# t_cost 2 and parallelism 1 are provisional. They are not benchmarked and are not
+# verified OWASP recommendations. Tune them against the production hardware
+# before launch. See docs/module-1-record.md.
 config :argon2_elixir,
   argon2_type: 2,
   t_cost: 2,

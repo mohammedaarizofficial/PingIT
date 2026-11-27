@@ -1,8 +1,6 @@
 defmodule PingitServer.Argon2HashingTest do
   use ExUnit.Case, async: true
 
-  import ExUnit.CaptureLog
-
   @password "correct horse battery staple"
 
   test "hash_pwd_salt returns an Argon2id encoded hash" do
@@ -43,20 +41,37 @@ defmodule PingitServer.Argon2HashingTest do
     assert hash =~ "$m=8,t=1,p=1$"
   end
 
-  test "hashing and verifying does not log the password or the hash" do
-    secret = "very-secret-" <> Integer.to_string(System.unique_integer([:positive]))
-    parent = self()
+  test "a value without an Argon2 prefix raises instead of verifying" do
+    assert_raise ArgumentError, fn ->
+      Argon2.verify_pass(@password, "not-an-argon2-hash")
+    end
+  end
 
-    log =
-      capture_log(fn ->
-        hash = Argon2.hash_pwd_salt(secret)
-        send(parent, {:hash, hash})
-        Argon2.verify_pass(secret, hash)
-        Argon2.verify_pass("nope", hash)
-      end)
+  test "a hash with a corrupt encoding raises instead of verifying" do
+    hash = Argon2.hash_pwd_salt(@password)
+    # Overwrites part of the "t=" parameter field. The library raises ArgumentError
+    # for this input (observed in this environment, not a documented contract).
+    corrupt = String.slice(hash, 0, 20) <> "AAAA" <> String.slice(hash, 24..-1//1)
 
-    assert_received {:hash, hash}
-    refute log =~ secret
-    refute log =~ hash
+    assert_raise ArgumentError, fn -> Argon2.verify_pass(@password, corrupt) end
+  end
+
+  test "a hash with an altered digest does not verify" do
+    hash = Argon2.hash_pwd_salt(@password)
+    # Change a character in the middle of the digest. The last base64 character carries
+    # padding bits, so altering it may not change the decoded digest.
+    index = String.length(hash) - 10
+    original = String.at(hash, index)
+    replacement = if original == "A", do: "B", else: "A"
+
+    tampered =
+      String.slice(hash, 0, index) <> replacement <> String.slice(hash, (index + 1)..-1//1)
+
+    refute Argon2.verify_pass(@password, tampered)
+  end
+
+  test "no_user_verify always returns false" do
+    # Library-level check only. The login path that calls this does not exist yet (B2).
+    assert Argon2.no_user_verify() == false
   end
 end

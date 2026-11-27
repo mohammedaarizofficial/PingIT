@@ -1,6 +1,6 @@
 # Module 1 — Authentication: approved plan
 
-Follows `docs/module-template.md`. **Status: Not started.** Decisions below were approved on 2026-11-27. This file records decisions and the implementation sequence. Nothing here is implemented, tested or verified yet.
+Follows `docs/module-template.md`. **Status: In progress (B1 implemented, under review; see `docs/module-1-record.md`).** Decisions below were approved on 2026-11-27. This file records decisions and the implementation sequence. Nothing here is implemented, tested or verified yet.
 
 Source of truth order: `docs/DEVELOPMENT_ROADMAP.md` (Revision 3), then `docs/development-plan.md` Module 1, then `docs/API_SPEC.md`, `docs/DATABASE_SCHEMA.md` and `docs/ARCHITECTURE.md`. Where the approved decisions below change an earlier document, the affected document has been updated to match.
 
@@ -88,8 +88,8 @@ Base path `/api/v1` (`API_SPEC.md` §1). Error envelope `{ "error": { "code", "m
 ## 6. Password hashing (Argon2id)
 
 - Library: `argon2_elixir`. Algorithm: **Argon2id**.
-- **Production parameters:** set explicitly, not left to library defaults. Start from the OWASP minimum for Argon2id: memory 19 MiB (19456 KiB), iterations (t) 2, parallelism (p) 1. Benchmark on the target development machine and on the production target. Choose the final values by benchmark: aim for roughly 250–500 ms per hash on the production target, and never go below the OWASP minimum. Record the chosen values and the benchmark method in `docs/module-1-record.md`. Confirmed in B1 from the library source: `m_cost` is an exponent, the NIF computes `1U << m_cost` KiB (`c_src/argon2_nif.c`), so `m_cost` 15 = 32768 KiB = 32 MiB. Production values are set in `server/config/config.exs` (shared with dev, so dev matches production). Test overrides are in `server/config/test.exs`. The values t_cost 2 and parallelism 1 are OWASP minimums, not benchmarked; benchmarking is still required before they are called final.
-- **Test parameters:** reduced cost (minimum memory and iterations the library allows) in `config/test.exs` only. Production parameters must not be used in automated tests, and reduced parameters must not reach production (`config/prod.exs` or `runtime.exs` sets production values).
+- **Production parameters:** set explicitly, not left to library defaults. Start from the OWASP minimum for Argon2id: memory 19 MiB (19456 KiB), iterations (t) 2, parallelism (p) 1. Benchmark on the target development machine and on the production target. Choose the final values by benchmark: aim for roughly 250–500 ms per hash on the production target, and never go below the OWASP minimum. Record the chosen values and the benchmark method in `docs/module-1-record.md`. Confirmed in B1 from the library source: `m_cost` is an exponent, the NIF computes `1U << m_cost` KiB (`c_src/argon2_nif.c`), so `m_cost` 15 = 32768 KiB = 32 MiB. Production values are set in `server/config/config.exs` (shared with dev, so dev matches production). Test overrides are in `server/config/test.exs`. The selected values (32 MiB, t 2, p 1) are provisional: not benchmarked and not presented as final OWASP recommendations. Benchmarking is still required before they are called final. See `docs/module-1-record.md`.
+- **Test parameters:** reduced cost (minimum memory and iterations the library allows) in `config/test.exs` only. Production parameters must not be used in automated tests, and reduced parameters must not reach production (`config/prod.exs` and `config/runtime.exs` set no Argon2 values; production values come from `config/config.exs`).
 - **Password rules:** minimum **12 characters** (counted as Unicode grapheme clusters). Maximum **1024 bytes** of UTF-8 input, to bound hashing cost (denial-of-service protection). No composition rules. **No 72-byte limit**, which is a bcrypt limit that does not apply to Argon2id.
 - Passwords are never logged, returned, or stored in plaintext. The virtual password field is `redact: true`. `password` is in `filter_parameters`.
 
@@ -103,9 +103,9 @@ Base path `/api/v1` (`API_SPEC.md` §1). Error envelope `{ "error": { "code", "m
   - Dependency retrieval: passed. Native compile in `dev`: passed (cc built `argon2_nif.so`). Native compile in `prod`: passed after the normal dependency build order.
   - Hash and verify round trip: passed (right password true, wrong password false).
   - Library default hash parameters in 5.0.0: m=65536 KiB (64 MiB), t=3, p=4. Production values must still be set explicitly.
-  - **Not verified:** the native build on the Windows host (no C compiler installed there). The host's Hex access also failed with an unknown-CA TLS error, so all Hex access in the probe went through the container.
+  - **Historical (superseded):** this first container probe did not test the Windows host. The Windows native build was verified later on 2026-11-28 (see the Windows build status above). The host's Hex access also failed with an unknown-CA TLS error, so all Hex access in the probe went through the container.
   - Results are kept in the scratchpad file `argon2_probe_results.md`. The disposable project has been deleted.
-  - Build status: **Linux and Windows native builds verified** (2026-11-27 probes). B1 (2026-11-28) added the dependency and configuration. The Linux CI run is still outstanding.
+  - Build status: **Linux and Windows native builds verified** (2026-11-27 probes). B1 (2026-11-28) added the dependency and configuration. A Linux container run passed on 2026-11-28 (see `docs/module-1-record.md`). The GitHub Actions CI run is still outstanding.
 
 ## 7. Token and session architecture
 

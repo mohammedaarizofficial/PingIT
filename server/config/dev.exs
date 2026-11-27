@@ -3,6 +3,10 @@ import Config
 # Configure your database.
 # Connection details and credentials come from the environment (config/runtime.exs).
 config :pingit_server, PingitServer.Repo,
+  # Disables Ecto's per-query debug log lines (SQL text and bound parameters) in
+  # development. Parameters include emails and password hashes once the users table
+  # exists, and Phoenix filter_parameters does not apply to SQL logs. Other logging is unchanged.
+  log: false,
   stacktrace: true,
   show_sensitive_data_on_connection_error: false,
   pool_size: 10
