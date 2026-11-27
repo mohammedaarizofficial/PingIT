@@ -66,6 +66,20 @@ config :logger, :default_formatter,
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
+# Redact sensitive request parameters from Phoenix request logs
+config :phoenix, :filter_parameters, ["password", "token", "reset_token", "email", "secret"]
+
+# Password hashing: Argon2id. Dev and prod share these values.
+# m_cost is an exponent of two in KiB (memory = 2^m_cost KiB): 15 -> 32768 KiB = 32 MiB.
+# t_cost 2 and parallelism 1 are the OWASP minimums for Argon2id at this memory
+# size. They are NOT benchmarked production-final values and should be tuned
+# against the production hardware before launch.
+config :argon2_elixir,
+  argon2_type: 2,
+  t_cost: 2,
+  m_cost: 15,
+  parallelism: 1
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

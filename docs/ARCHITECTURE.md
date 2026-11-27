@@ -21,13 +21,21 @@ No application code existed when this revision was written (a Phoenix skeleton n
 | D10 | Fallback push is a **stretch goal**; duplicate risk documented. | Revised |
 | D11 | Households with **atomic first-claim-wins**, Channels + Presence sync, one designated reminder device per user. | Kept, emphasised |
 | D12 | OpenAPI via open_api_spex; generated TS types in `shared/`. | Kept |
-| D13 | **Email + password** auth (opaque, hashed, per-device session tokens). | Revised |
+| D13 | **Email + password** auth (opaque, hashed, per-device session tokens). Revised 2026-11-27 with D21–D26 (Module 1 plan). | Revised |
+| D21 | Hand-written `Accounts` and `Devices` contexts. The generated browser/session code from `mix phx.gen.auth` is not used. | Decided 2026-11-27 |
+| D22 | Password hashing: **Argon2id via `argon2_elixir`**, production parameters set explicitly from an OWASP-based benchmark, reduced parameters in test config only. Passwords: 12 characters minimum, 1024 bytes maximum, no 72-byte limit. A Windows and Linux native-build check is a prerequisite before any hashing code. Probe 2026-11-27: `argon2_elixir` **5.0.0** (latest on Hex) fetched and compiled its native library, and an Argon2id hash/verify round trip passed, in a disposable Linux container with Elixir 1.20.5 / OTP 29. **Windows native build verified** on 2026-11-27 (Visual Studio 2026 Build Tools, MSVC 19.52, Windows SDK 10.0.26100.0, Elixir 1.20.5 / OTP 29; dev and prod builds). Task B1 (2026-11-28) added `{:argon2_elixir, "~> 5.0"}` (lock pins 5.0.0) and set production parameters to Argon2id, m_cost 15 (32768 KiB), t_cost 2, parallelism 1. These are OWASP-minimum values, not yet benchmarked. CI run on Linux still outstanding. | Decided 2026-11-27; Linux and Windows native builds verified; CI run outstanding |
+| D23 | Mobile routing: **Expo Router**, migrated from the `App.tsx` scaffold (migration documented in `module-1-authentication.md` §9.4). | Decided 2026-11-27 |
+| D24 | Mobile testing: **Jest and React Native Testing Library** (formally adopted; resolves conflict C5). | Decided 2026-11-27 |
+| D25 | Registration is generic: the same `202` response for new and duplicate emails; no email verification in the first slice; login errors are generic. | Decided 2026-11-27 |
+| D26 | Device association on tokens is **logical session management**, not cryptographic device binding. | Decided 2026-11-27 |
+| D27 | Mobile i18n: **i18next**, **react-i18next**, **expo-localization** (device locale), **intl-pluralrules** (plural rules). English resources first; per-locale resource files so languages can be added; logical start/end styles so RTL can be enabled later. Not installed yet. | Decided 2026-11-27 |
 | D14 | **Docker Compose locally**; hosting deferred. | Revised |
 | D15 | A real-device iOS geofencing PoC is a **mandatory gate immediately before location reminders** (DEVELOPMENT_ROADMAP, Location Feasibility Gate); no location-reminder implementation begins until it passes. Simpler Expo implementation first; **no custom native module** unless device testing documents the need and it's approved. | Revised |
 | D16 | **Async-first AI**: interpretation runs in Oban; result delivered over Channels. Sync endpoint kept for latency comparison. | New |
 | D17 | **OTP showcase components**: ETS rate limiter, AI circuit breaker, Task.Supervisor fan-out, Presence, each with crash/recovery tests. | New |
 | D18 | **Performance report** from real load tests (k6) against a prod-mode release in Docker. | New |
 | D19 | Localisation-ready from day one (English only at first). | New |
+| D20 | **Initial target platform is iOS** (decided 2026-11-27). Android may be supported later. The backend stays OS-independent. Test device and build route (EAS or Mac) are still to be confirmed (U1). | Decided |
 
 ---
 
@@ -35,12 +43,13 @@ No application code existed when this revision was written (a Phoenix skeleton n
 
 | Layer | Choice |
 |---|---|
-| Backend | Elixir, Phoenix, Ecto, Oban, Phoenix Channels + Presence, Req, open_api_spex, bcrypt_elixir (or argon2_elixir), Swoosh (local mailbox in dev), Phoenix LiveDashboard |
+| Backend | Elixir, Phoenix, Ecto, Oban, Phoenix Channels + Presence, Req, open_api_spex, argon2_elixir (Argon2id, D22), Swoosh (local mailbox in dev), Phoenix LiveDashboard |
 | Database | PostgreSQL (Docker Compose) |
 | AI | Gemini API via Req behind `Interpretation.Provider`; Fake provider with failure injection |
 | Places | `Places.Provider`: `Fixture` (default), `Google` (optional) |
-| Mobile | React Native, Expo, TypeScript, expo-location, expo-task-manager, expo-notifications, expo-sqlite, expo-secure-store, expo-localization + i18n library |
-| Testing | ExUnit, StreamData (property tests), Phoenix.ChannelTest, Oban.Testing, Req.Test stubs, Jest, k6 (load) |
+| Mobile | React Native, Expo, TypeScript, Expo Router (D23), expo-location, expo-task-manager, expo-notifications, expo-sqlite, expo-secure-store, expo-crypto (random UUIDv4 device ids), i18next + react-i18next + expo-localization + intl-pluralrules (D27) |
+| Auth (backend) | `argon2_elixir` (Argon2id, D22); hand-written Accounts and Devices contexts (D21) |
+| Testing | ExUnit, StreamData (property tests), Phoenix.ChannelTest, Oban.Testing, Req.Test stubs, Jest, React Native Testing Library (D24), k6 (load) |
 | Tooling | Docker Compose, GitHub Actions, Credo, Dialyzer, ESLint, tsc |
 | Optional | Sentry (with redaction), Oban Web **[V: licence/availability for the chosen version]** |
 
@@ -344,7 +353,7 @@ Concurrency is per node. Provider quotas are enforced by the RateLimiter, which 
 
 ## 11. Security
 
-- **Auth:** email + password (bcrypt/argon2), email confirmation optional in dev, password reset via Swoosh local mailbox. Login returns an **opaque session token per device** (random 32 bytes, stored as SHA-256 hash, 60-day sliding expiry, revocable). Socket connect uses the same token.
+- **Auth:** email + password hashed with **Argon2id** (D22); no email verification in the first slice (D25); password reset via Swoosh local mailbox (test adapter in tests). Login returns an **opaque session token per device** (random 32 bytes, stored as SHA-256 hash, 60-day sliding expiry renewed at most once per 24 hours, revocable). The device association is logical session management, not cryptographic device binding (D26). Socket connect uses the same token.
 - **Login protection:** RateLimiter on login and reset by IP + email.
 - **Authorisation:** policy functions per context (pure, unit-tested): owner, household role, membership.
 - **Keys:** Gemini/Places keys only in server env (`.env` excluded from git; `.env.example` provided).
@@ -403,7 +412,7 @@ Property tests (StreamData) for recurrence expansion and subdivision math · sha
 | # | Decision | Recommendation |
 |---|---|---|
 | U1 | **Which test devices are available?** iOS on a physical device needs an Apple Developer Program membership (for EAS internal distribution), and local iOS builds need a Mac **[A]** | Revised 2026-11-27: time-notification testing and the geofencing gate require a **physical iPhone**; Android checks run only if hardware is available, otherwise Android behaviour stays [V]. Membership and build route still to be confirmed |
-| U2 | Elixir toolchain on Windows: Docker container vs WSL2 | Postgres in Docker; Elixir dev in WSL2 or a dev container |
+| U2 | Elixir toolchain on Windows: Docker container vs WSL2 | Postgres in Docker; Elixir dev in WSL2 or a dev container. Update 2026-11-27: the `argon2_elixir` native build was verified in a Linux container (Elixir 1.20.5 / OTP 29). Update 2026-11-28: the Windows native build is verified with Visual Studio 2026 Build Tools (MSVC x64). The VS developer environment (`vcvars64.bat`) must be initialised in the same command prompt as each Mix command. Developers behind an HTTPS-inspection product may need a local, uncommitted CA workaround (see `server/README.md`). Linux CI verification remains outstanding. |
 | U3 | Gemini tier | Free tier with synthetic/demo data only; paid tier only if quota blocks the load or eval demos |
 | U4 | Google Places adapter | Implement the interface and fixture provider; Google adapter optional (needs a key and billing) |
 | U5 | Fallback push | Stretch goal |

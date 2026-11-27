@@ -20,10 +20,11 @@ defmodule PingitServerWeb.Router do
     get "/", PageController, :home
   end
 
-  # Other scopes may use custom stacks.
-  # scope "/api", PingitServerWeb do
-  #   pipe_through :api
-  # end
+  scope "/api", PingitServerWeb do
+    pipe_through :api
+
+    get "/health", HealthController, :show
+  end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
   if Application.compile_env(:pingit_server, :dev_routes) do

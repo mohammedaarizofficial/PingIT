@@ -14,8 +14,9 @@ config :pingit_server, PingitServer.Repo,
 # watchers to your application. For example, we can use it
 # to bundle .js and .css sources.
 config :pingit_server, PingitServerWeb.Endpoint,
-  # Binding to loopback ipv4 address prevents access from other machines.
-  # Change to `ip: {0, 0, 0, 0}` to allow access from other machines.
+  # Default: loopback only, so other machines on the LAN cannot reach the dev server.
+  # For physical-device testing, set PHX_BIND_IP=0.0.0.0 for one terminal session
+  # (see server/README.md); config/runtime.exs applies the override.
   http: [ip: {127, 0, 0, 1}],
   check_origin: false,
   code_reloader: true,

@@ -33,7 +33,7 @@ Authentication, reminders, AI, households, geofencing, background location, noti
 ## Backend implementation (server/)
 - `router.ex`: `/api` scope, `:api` pipeline, `get "/health", HealthController, :show`.
 - `controllers/health_controller.ex` + `health_json.ex`: no database access, returns only the two keys.
-- `config/runtime.exs`: `PHX_BIND_IP` read only in the dev block; invalid values raise (strict IP parsing). **Open issue:** `config/dev.exs` currently binds `0.0.0.0`, so with the variable unset the dev server is reachable from the LAN. Documented in `server/README.md`.
+- `config/runtime.exs`: `PHX_BIND_IP` read only in the dev block; invalid values raise (strict IP parsing). Reconciled 2026-11-27: `config/dev.exs` binds `127.0.0.1` by default again. Temporary LAN access is `$env:PHX_BIND_IP="0.0.0.0"` in one PowerShell session; see `server/README.md`.
 
 ## Database changes
 None. No migrations added.
@@ -90,13 +90,13 @@ A code-reviewer pass found no critical or high issues. Fixed: CI cache key now i
 | `GET /api/health` on loopback and LAN address, from the PC | 200, matches contract |
 | Metro iOS bundle | Served, contains the configured backend URL |
 | Phone to Phoenix | **Not confirmed.** A LAN device was connected to Metro; no request from it to port 4000 was observed |
-| `PHX_BIND_IP` | Unset gives `0.0.0.0` (from `dev.exs`); `127.0.0.1` and `0.0.0.0` apply; `0` is rejected |
+| `PHX_BIND_IP` (reconciliation run, 2026-11-27) | Unset gives `127.0.0.1`; `0.0.0.0` overrides to `0.0.0.0` and keeps port 4000; `not-an-ip` raises the configured error; `mix test` 7 passed |
 
 Second code review: no critical findings; one high (the `dev.exs` default, **open, owner decision**). Fixed: strict IP parsing, LAN exposure documentation, CI OTP version / lock check / warnings-as-errors, dependency grouping, rejection of credentials in the base URL, three added tests, stale documentation. Open: `mobile/AGENTS.md` (C17), authentication or loopback restriction for dev tools, React Native Testing Library adoption (C5), unmount and database-independence tests.
 
 ## Handover notes
 1. **Physical iPhone testing is still required** for: the app reaching the PC over LAN (depends on Wi-Fi, Windows firewall for port 4000, `PHX_BIND_IP=0.0.0.0`), and whether React Native's `URL` correctly parses the base URL (the config now relies on it).
-2. **Open platform decision C1** in `development-plan.md`: iOS-first (per CLAUDE.md and the mobile agent) versus Android-first (per the existing roadmap). Partly resolved 2026-11-27: device testing in Module 3 and the gate is on a physical iPhone.
+2. **Platform decision C1 resolved 2026-11-27: iOS-first** (decision D20). The Apple Developer membership and build route (EAS or Mac) are still open until the gate approaches.
 3. **Pre-existing dependency issue:** `mix compile` in dev reported "Unchecked dependencies … lock mismatch" for `daisyui` and `heroicons` (git dependencies). Not investigated or changed. Run `mix deps.get` and check the lock before relying on CI.
 4. **Mobile template leftover:** `mobile/AGENTS.md` came from the Expo template and may conflict with `CLAUDE.md`. Decide whether to keep it.
 5. **CI** has not been run on GitHub. The versions (`elixir 1.20.5`, `otp 29`, `postgres:18`, Node 24) match the local toolchain but have not been checked against the runner images.

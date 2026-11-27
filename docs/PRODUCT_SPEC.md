@@ -43,7 +43,7 @@ The user types a reminder in natural language. The system:
 
 ## 3. Platforms
 
-- iOS and Android via React Native + Expo (development builds).
+- **Initial target platform: iOS** (decided 2026-11-27). The mobile app is React Native + Expo (development builds). Android may be supported later; the backend must stay OS-independent so that this is possible without redesign. The geofencing build route (EAS or local Mac) stays open until the Location Feasibility Gate approaches.
 - Backend runs locally with **Docker Compose**. Deployment is deferred; an optional low-cost demo deployment may be added at the end.
 - **English first**, built localisation-ready (string catalogues, RTL-safe layouts) for later Arabic support.
 

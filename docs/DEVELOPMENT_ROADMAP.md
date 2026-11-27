@@ -2,6 +2,19 @@
 
 Status: **Revision 3 — portfolio scope** · Last updated 2026-11-27 (geofencing feasibility test moved to a gate before Phase 5).
 
+**Current status (2026-11-27)**
+- Previous Phase 0 (mobile feasibility PoC) has been **replaced by the Location Feasibility Gate** (below).
+- **Module 0A (application foundation): implemented and locally verified, not yet committed.** Health endpoint, Expo app scaffold, CI workflow. See `docs/module-0a-record.md`. Tests that were actually run are listed in that record.
+- **Location Feasibility Gate: not started.** G1–G6 have not been tested, and **no physical-device test results exist** in the repository.
+- The gate must pass before Phase 5 (location reminders). It does **not** block Phases 1–4.
+- Platform: **iOS-first** (decision D20). The geofencing build route stays open until the gate approaches.
+- **Module 1 (authentication) plan approved 2026-11-27**, see `docs/module-1-authentication.md`. Not started.
+
+**Phase 1 carry-over schedule (approved 2026-11-27; every item is Not verified until a recorded run proves it)**
+- I1 i18n setup: before the mobile login and register screens. OAS1 OpenAPI Spex, OAS2 generated TypeScript types, OAS3 drift check: Module 1 task C. SQ1 SQLite foundation: before Module 2 local persistence. CI-1 Credo: Module 1 task B. CI-2 Dialyzer: Module 1 task C. CI-3 `:concurrency` job: Module 1 task C. LD1 LiveDashboard verification (development only): Module 1 task C.
+- Assignments kept: Fake AI and BreakerSupervisor in Module 4; fake location adapters in Module 7; TaskSupervisor in Module 2 or 7 as allocated; Presence in Module 5 or 8 as allocated.
+- Full table and open reading of the Phase 1 bullets: `docs/module-1-authentication.md` section 16.
+
 **Rules**
 1. The **Location Feasibility Gate** is **mandatory immediately before Phase 5 (Location Reminders)**. Location-reminder implementation **must not begin** until the geofencing feasibility test has **passed** and you have approved `docs/GEOFENCING_FINDINGS.md`. The gate does **not** block Phases 1–4.
 2. Use the plain Expo implementation first. **No custom native module** unless physical-device testing documents a limitation and you approve a module as a separate decision.
@@ -21,14 +34,38 @@ docker-compose.yml · README.md
 ---
 
 ## Phase 1: Foundations
-- `docker-compose.yml` (Postgres, Phoenix dev), `.env.example`, seeds.
-- Phoenix app with contexts skeleton, supervision tree (RateLimiter, BreakerSupervisor, TaskSupervisor, Presence), Fake adapters, LiveDashboard.
-- Email/password auth, per-device session tokens, password reset via the local mailbox, login rate limiting.
-- open_api_spex + Swagger UI; TS type generation into `shared/`; drift check.
-- GitHub Actions: format, Credo, Dialyzer, ExUnit (sandboxed + `:concurrency` job), ESLint, tsc, Jest.
-- Mobile shell: auth screens, secure token storage, SQLite migrations, i18n setup (English catalogue, RTL-safe style rules), API client from generated types.
+
+Agreed interpretation (2026-11-27): items assigned to later modules stay in the technical roadmap, but they block Phase 1 exit only where this section names them as a prerequisite. Every original Phase 1 item is listed below. None has been removed. Status values are as of the last recorded run; nothing is marked complete without verified evidence.
+
+**1. Phase 1 exit requirements** (all must be complete and verified before Phase 1 is marked complete)
+- **E1 Docker and fresh clone.** `docker-compose.yml` (Postgres, Phoenix dev), `.env.example`, seeds; `docker compose up` and `mix test` green on a fresh clone. *Status: Postgres service and `.env.example` exist; Phoenix is run natively (conflict C10); seeds and the fresh-clone check are not done.*
+- **E2 Authentication.** Email/password auth, per-device session tokens, password reset via the local mailbox, login rate limiting (`docs/module-1-authentication.md`, slices A and B). *Status: not started.*
+- **E3 Supervision and contexts.** Contexts skeleton (Accounts, Devices) and the RateLimiter in the supervision tree, which E2 requires. *Status: not started.*
+- **E4 Mobile authentication.** Auth screens, secure token storage (expo-secure-store), mobile login. *Status: not started.*
+- **E5 i18n.** English catalogue and RTL-safe style rules, required before any mobile auth screen (decision in section 2 below). *Status: decision recorded; not installed.*
+- **E6 OpenAPI.** open_api_spex + Swagger UI; TypeScript types generated into `shared/`; drift check. *Status: not started. Scheduled in Module 1 task C.*
+- **E7 Mobile API client from generated types.** *Status: hand-written types exist for Module 0A; generated types depend on E6.*
+- **E8 CI.** Format, ESLint, tsc and Jest run in GitHub Actions (present from Module 0A). Credo (Module 1 task B), Dialyzer (task C) and the ExUnit `:concurrency` job (task C) are outstanding. *Status: partly present.*
+- **E9 LiveDashboard.** Mounted only in development; verified and recorded (Module 1 task C). *Status: dependency present and dev route exists; verification not done.*
 
 **Exit:** `docker compose up` + `mix test` green on a fresh clone; mobile app logs in.
+
+**2. Carry-over requirements** (scheduled for later modules; not Phase 1 exit blockers)
+- **C1 SQLite database and migration foundation** (expo-sqlite, migration runner). Originally listed in the Phase 1 mobile shell; reclassified as a prerequisite of Module 2 local persistence (agreed 2026-11-27).
+- **C2 Fake AI adapters and BreakerSupervisor.** Module 4.
+- **C3 Fake location adapters.** Module 7.
+- **C4 TaskSupervisor.** Module 2 or 7, per the existing allocation.
+- **C5 Presence.** Module 5 or 8, per the existing allocation.
+
+**3. Prerequisites that must be complete before each later module begins**
+- **Before any mobile screen after Module 1:** E5 (i18n) in place.
+- **Before Module 2:** Module 1 complete (auth context, endpoints, mobile session handling); C1 (SQLite foundation); C4 if allocated to Module 2.
+- **Before Module 4:** C2 (Fake AI adapter and BreakerSupervisor); the RateLimiter from E3 reused for AI limits.
+- **Before Module 5:** Module 1 complete (devices and auth); C5 if allocated to Module 5.
+- **Before Module 7:** the Location Feasibility Gate passed (rule 1); C3 (fake location adapter); C4 if allocated to Module 7.
+- **Before the Phase 1 exit check:** E1–E9 verified, with recorded evidence.
+
+**i18n decision (recorded 2026-11-27).** Library stack: **i18next**, **react-i18next**, **expo-localization** (device locale), **intl-pluralrules** (plural rules). English resources first. Structure resources per locale so languages can be added later. Styles use logical start/end properties so RTL layouts can be enabled later. Not installed; to be installed in the approved step (ARCHITECTURE D27).
 
 ## Phase 2: Reminders, Sync and Time Notifications
 - Reminder aggregate, client-ID upsert, optimistic locking, idempotency keys, `change_seq` + advisory-lock ordered sync, `user:` channel events.

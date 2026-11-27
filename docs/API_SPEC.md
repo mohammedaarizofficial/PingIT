@@ -21,24 +21,38 @@ Codes: `unauthorized`, `forbidden`, `not_found`, `validation_failed`, `conflict`
 
 ---
 
+### Infrastructure endpoint (unversioned, Module 0A)
+
+`GET /api/health` is a liveness check for the development toolchain and CI. It sits outside the versioned `/api/v1` business API on purpose. It is the only application `/api` endpoint allowed outside `/api/v1` (the planned OpenAPI document and UI at `/api/openapi` and `/api/docs`, and the `/dev/*` tools, are separate), and it must stay that way unless this section is amended.
+
+- `200 OK`, `application/json`: `{"status": "ok", "service": "PingIT"}`
+- Liveness only: the controller makes no database query (in development, the Endpoint's pending-migration check still runs before the router), no authentication, and no environment, version, credential or host information.
+- Covered by `server/test/pingit_server_web/controllers/health_controller_test.exs`.
+
 ## 2. Auth (email + password)
 
 | Method | Path | Body → Response |
 |---|---|---|
-| POST | `/auth/register` | `{email, password, display_name, timezone, locale, device}` → `201 Session` |
-| POST | `/auth/login` | `{email, password, device}` → `200 Session` · `401` · `429` |
-| DELETE | `/auth/session` | → `204` (revokes this device's token) |
-| POST | `/auth/password/forgot` | `{email}` → `202` (always, no account enumeration) |
-| POST | `/auth/password/reset` | `{token, password}` → `204` (revokes all sessions) |
+All routes below are under `/api/v1` (approved 2026-11-27; no unversioned authentication routes).
 
-`device = {id, platform, app_version, os_version, model}` · `Session = {token, expires_at, user: {id, email, display_name, timezone, locale, reminder_device_id}}`
-Password: min 12 characters.
+| Method | Path | Body → Response |
+|---|---|---|
+| POST | `/api/v1/auth/register` | `{email, password, display_name, timezone, locale}` → `202 {"status": "accepted"}` for new **and** duplicate emails (identical body and status) · `422 validation_failed` · `429` |
+| POST | `/api/v1/auth/login` | `{email, password, device}` → `200 Session` · `401 unauthorized` (identical for unknown email and wrong password) · `422` if the device id belongs to another user · `429` |
+| DELETE | `/api/v1/auth/session` | Bearer auth → `204` (revokes the caller's current token only) |
+| POST | `/api/v1/auth/password/forgot` | `{email}` → `202` (always, no account enumeration) |
+| POST | `/api/v1/auth/password/reset` | `{token, password}` → `204` (single-use token; revokes all sessions of the user) |
+
+`device = {id, platform, app_version, os_version, model}` (sent at login only; `id` is a client-generated UUIDv4) · `Session = {token, expires_at, user: {id, email, display_name, timezone, locale, reminder_device_id}}`
+Password: min 12 characters, max 1024 bytes of UTF-8, no composition rules, no 72-byte limit (Argon2id).
+Register is generic by design: no session is issued on register and no email verification is required in the first slice. Users sign in after registering.
+Token lifetime: 60 days from the last renewal; renewal is throttled to once per 24 hours per token.
 
 ## 3. User & Devices
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/me` | |
+| GET | `/api/v1/me` | Bearer auth + `X-Device-Id` → `200 {"user": {id, email, display_name, timezone, locale, reminder_device_id}}` · `401 unauthorized`. Keyed-object response, like the claim response. |
 | PATCH | `/me` | `{display_name?, timezone?, locale?, settings?}` |
 | PUT | `/me/reminder-device` | `{device_id}`; sets the designated reminder device |
 | GET | `/devices` | |

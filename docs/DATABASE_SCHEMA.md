@@ -2,7 +2,7 @@
 
 Status: **Revision 3 — portfolio scope** · Last updated 2026-11-24 · Tags [C]/[A]/[V] per PRODUCT_SPEC.md.
 
-PostgreSQL (Docker Compose). No PostGIS: coordinates are `double precision`, looked up by area key. Ecto `binary_id` UUID keys (UUIDv7 preferred), so clients create IDs offline.
+PostgreSQL (Docker Compose). No PostGIS: coordinates are `double precision`, looked up by area key. UUID keys are **UUIDv4** (decided 2026-11-27; the earlier "UUIDv7 preferred" is superseded). Server-generated keys use `Ecto.UUID`; client-generated IDs (for example device identifiers) use a cryptographically random UUIDv4 (`expo-crypto` on mobile), so clients can create IDs offline.
 
 Conventions: `inserted_at`/`updated_at` (`utc_datetime_usec`) everywhere; instants as `timestamptz`; wall-clock intent as `timestamp` + IANA `timezone`.
 
@@ -45,7 +45,7 @@ erDiagram
 |---|---|---|
 | id | uuid PK | |
 | email | citext unique not null | |
-| hashed_password | text not null | bcrypt/argon2 |
+| hashed_password | text not null | Argon2id encoded hash via `argon2_elixir` (decided 2026-11-27); production parameters set explicitly, reduced parameters in test config only |
 | confirmed_at | timestamptz null | |
 | display_name | text not null | visible to household members |
 | timezone | text not null | IANA |
@@ -62,7 +62,10 @@ erDiagram
 | context | text | `session` / `reset_password` / `confirm` |
 | token_hash | bytea unique | SHA-256 of a random 32-byte token |
 | sent_to | text null | email for reset/confirm |
-| expires_at, last_used_at, revoked_at | timestamptz | session: 60-day sliding |
+| inserted_at | timestamptz not null | added 2026-11-27 (Module 1) |
+| expires_at, last_used_at, revoked_at | timestamptz | session: 60-day sliding, renewed at most once per 24 hours; reset tokens are single-use (consumed by setting `revoked_at`) and expire after 1 hour |
+
+Token rules (approved 2026-11-27): 32 cryptographically random bytes per token; only `SHA-256(token)` is stored in `token_hash`; the raw token is never logged. `device_id` is logical session management, not cryptographic device binding. Logout revokes one session token. Password reset revokes all `session` tokens of the user in the same transaction as the password change.
 
 ### devices
 | column | type | notes |

@@ -20,6 +20,14 @@ config :pingit_server, PingitServer.Mailer, adapter: Swoosh.Adapters.Test
 # Disable swoosh api client as it is only required for production adapters
 config :swoosh, :api_client, false
 
+# Argon2 test overrides: the lowest values the library permits, for speed only.
+# m_cost 3 = 2^3 = 8 KiB (the minimum with parallelism 1), t_cost 1, parallelism 1.
+# Never used outside the test environment.
+config :argon2_elixir,
+  t_cost: 1,
+  m_cost: 3,
+  parallelism: 1
+
 # Print only warnings and errors during test
 config :logger, level: :warning
 

@@ -24,6 +24,18 @@ config :pingit_server, PingitServerWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
 if config_env() == :dev do
+  # Opt-in LAN access for physical-device testing: PHX_BIND_IP=0.0.0.0
+  # Without this variable, the address set in config/dev.exs applies.
+  if bind_ip = System.get_env("PHX_BIND_IP") do
+    case :inet.parse_strict_address(String.to_charlist(bind_ip)) do
+      {:ok, ip} ->
+        config :pingit_server, PingitServerWeb.Endpoint, http: [ip: ip]
+
+      {:error, _} ->
+        raise "PHX_BIND_IP must be a valid IP address, e.g. 0.0.0.0 or 127.0.0.1"
+    end
+  end
+
   # Reload browser tabs when matching files change.
   config :pingit_server, PingitServerWeb.Endpoint,
     live_reload: [
