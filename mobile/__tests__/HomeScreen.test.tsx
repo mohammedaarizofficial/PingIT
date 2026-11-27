@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 
-import HomeScreen from '../src/screens/HomeScreen';
+import HomeScreen from '../src/features/dev-health/HealthScreen';
 import { ApiError, getHealth } from '../src/services/api';
 
 jest.mock('../src/services/api', () => {

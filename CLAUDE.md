@@ -23,13 +23,36 @@ server/           Phoenix 1.8 app `pingit_server` (module PingitServer). Skeleto
 .env.example      Template for local env (Postgres settings). Real `.env` is git-ignored.
 install.bat       Windows Elixir installer helper
 CLAUDE.md         This file
-mobile/           Expo (React Native, TypeScript) app. Module 0A: one diagnostic screen calling GET /api/health.
+mobile/           Expo (React Native, TypeScript) app. Module 1 foundation implemented (routing, design system, i18n, API client); the diagnostic screen calls GET /api/health. Authentication is NOT implemented yet.
 .github/          CI workflow (backend and mobile jobs)
 ```
 
 Docs also mention `shared/` (openapi, generated types, fixtures), `loadtest/`, `spikes/`. These are planned, not yet created. Check that a directory exists before assuming it.
 
 Server notes: `server/AGENTS.md` holds Phoenix/Elixir coding guidelines (use `mix precommit`, use `Req` for HTTP). Phoenix runs natively on Windows; only Postgres runs in Docker (`docker compose --env-file .env -f infrastructure/compose.yaml up -d`).
+
+### Mobile app (`mobile/`) as implemented
+
+Versions: Expo SDK 58 (`expo` ~58.1.0), React Native 0.88.1, React 19.3.0, TypeScript 6.0.3. `mobile/AGENTS.md` applies: use `npx expo install` for Expo-aligned packages and do not upgrade Expo or React Native without approval.
+
+- **Routing (Expo Router).** `package.json` `main` is `expo-router/entry`. The URI scheme is `pingit`. Route files live only in `mobile/src/app/`:
+  - `_layout.tsx` (root; imports i18n before first render).
+  - `(tabs)/_layout.tsx` with the tabs `index` (Home, serves `/`), `reminders`, `household`, `profile`. Each is a thin route that renders a feature screen.
+  - `dev/health.tsx` renders the Module 0 diagnostic only when `__DEV__` is true, and otherwise redirects to `/`. It is not reachable in release UI, but its module is still bundled.
+  - There is no `src/app/index.tsx`. A future auth redirect needs its own root route, and the route uniqueness must be checked.
+- **Folder structure.**
+  - `src/components/ui/`: reusable primitives (`Text`, `Button`, `Card`, `Input`, `Icon`, `LoadingIndicator`) with a barrel `index.ts`.
+  - `src/components/PlaceholderScreen.tsx`.
+  - `src/features/<name>/`: screen content (`home`, `reminders`, `household`, `profile`, `dev-health`).
+  - `src/services/http/`: shared request core. `src/services/api.ts`: public API functions.
+  - `src/theme/`, `src/i18n/`, `src/locales/en/common.json`, `src/config/env.ts`, `src/types/api.ts`.
+  - Tests live in `mobile/__tests__/`, never in `src/app/`. `mobile/jest.setup.ts` is the Jest setup file.
+- **Design system.** All design values live in `src/theme/tokens.ts`. Components import from it, and no hex colours appear outside it. Palette: background `#0B0D10`, surface `#15191F`, primary text `#F5F5F5`, secondary text `#9298A3`, accent `#8FA8FF`. Derived tokens (border, onAccent, danger, shadow) are documented in `mobile/README.md`. No green primary, gradients or neon. Use logical properties (`marginStart`, `paddingEnd`, `start`/`end`), not `marginLeft`/`left`, so RTL can be enabled later. Minimum touch target is 44 px.
+- **i18n.** i18next, react-i18next, expo-localization and intl-pluralrules (ARCHITECTURE D27). `src/i18n/index.ts` initialises once at import, with English as the only language and fallback to `en`. `src/i18n/polyfill.ts` loads `intl-pluralrules` only when the native `Intl.PluralRules` is missing or incomplete, and never replaces a complete native implementation. All UI text comes from keys in `src/locales/en/common.json`. Keys are type-checked through `src/i18n/i18next.d.ts`. Do not add hardcoded UI strings.
+- **API client.** `request<T>()` in `src/services/http/client.ts` is the only code that calls `fetch`. It reads the base URL from `EXPO_PUBLIC_API_BASE_URL` via `readApiConfig`, applies an 8 s timeout that covers the body read, and rejects a response whose body cannot be read in time. Caller headers cannot override `Authorization`, `X-Device-Id`, `Accept-Language` or `Content-Type` (checked case-insensitively). The optional `auth` option sets `Authorization` and `X-Device-Id`, but no token store exists yet. Failures are `ApiError` (`kind`, `status`, `code`, `details`). Messages are fixed strings. `details` must never be logged, shown or put in a message.
+- **Security and privacy in mobile code.** Do not log requests, responses, headers, URLs with secrets, bodies or tokens. Tokens go only in SecureStore when authentication is implemented (`docs/module-1-authentication.md` section 9). Do not persist tokens in AsyncStorage, URLs or logs.
+- **Verification commands** (run from `mobile/`; these match `.github/workflows/ci.yml`): `npm ci`, `npm run typecheck`, `npm run lint`, `npm test`. Also run `npx expo-doctor` before declaring a task complete. Jest uses the `jest-expo` preset and React Native Testing Library. `test-renderer` is a required peer of `@testing-library/react-native` and must stay declared.
+- **Restrictions for future mobile work.** Do not implement authentication, screens or features without approval (Module 1 auth needs its approved plan). Do not add navigation libraries other than Expo Router. Do not run `npm audit fix --force`. Do not create or edit `ios/` or `android/` by hand. Check physical-device behaviour for tab icons, status bar, dark mode and ATS before relying on it.
 
 ## 3. Development approach
 
@@ -72,7 +95,7 @@ Use specialised agents for substantial tasks, not for every small change. Backen
 ## 7. Testing
 
 - Backend: ExUnit with `ConnCase` and `DataCase` (already scaffolded in `server/test/support/`).
-- Mobile: Jest and React Native Testing Library (adopted 2026-11-27, ARCHITECTURE D24).
+- Mobile: Jest (`jest-expo` preset) and React Native Testing Library (adopted 2026-11-27, ARCHITECTURE D24). Run `npm test` in `mobile/`. Currently 13 suites and 78 tests; route tests use `expo-router/testing-library`.
 - E2E with Maestro: **not in the documented stack. Unadopted proposal.** Use only after it is formally adopted.
 - k6 load testing when the relevant modules are ready (k6 is in the documented stack).
 - Test authorization, validation, failure paths and concurrency.

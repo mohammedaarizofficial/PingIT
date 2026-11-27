@@ -1,0 +1,33 @@
+{
+  "app": {
+    "name": "PingIT"
+  },
+  "tabs": {
+    "home": "Home",
+    "reminders": "Reminders",
+    "household": "Household",
+    "profile": "Profile"
+  },
+  "home": {
+    "title": "Home",
+    "comingSoon": "Your reminders overview is coming soon.",
+    "devHealthLink": "Open backend diagnostic"
+  },
+  "reminders": {
+    "title": "Reminders",
+    "comingSoon": "Reminders are coming soon."
+  },
+  "household": {
+    "title": "Household",
+    "comingSoon": "Household sharing is coming soon."
+  },
+  "profile": {
+    "title": "Profile",
+    "comingSoon": "Your profile is coming soon."
+  },
+  "devHealth": {
+    "testConnection": "Test backend connection",
+    "connected": "Backend connected",
+    "genericError": "Something went wrong while contacting the backend."
+  }
+}
