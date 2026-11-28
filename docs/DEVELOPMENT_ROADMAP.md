@@ -8,11 +8,13 @@ Status: **Revision 3 — portfolio scope** · Last updated 2026-11-27 (geofencin
 - **Location Feasibility Gate: not started.** G1–G6 have not been tested, and **no physical-device test results exist** in the repository.
 - The gate must pass before Phase 5 (location reminders). It does **not** block Phases 1–4.
 - Platform: **iOS-first** (decision D20). The geofencing build route stays open until the gate approaches.
-- **Module 1 (authentication) plan approved 2026-11-27**, see `docs/module-1-authentication.md`. **B1 (Argon2 dependency and configuration): implemented, independently reviewed, committed and pushed as `4c581cf` on `feature/module-1-backend-b1`.** Windows and Linux container verification passed; GitHub Actions not yet run. Production Argon2 parameters are provisional and unbenchmarked. Redaction requirements are a documented carryover. **B2 (database layer: `users`, `devices`, `user_tokens` migrations and schemas): implemented, accepted by the owner and committed on `feature/module-1-backend-b1` (not pushed).** Windows (48 tests) and Linux container (48 tests, fresh PostgreSQL 18.7 database) verification passed. The race-safety concurrency test is assigned to task C. Task C not started.
+- **Module 1 (authentication) plan approved 2026-11-27**, see `docs/module-1-authentication.md`. **B1 (Argon2 dependency and configuration): implemented, independently reviewed, committed and pushed as `4c581cf` on `feature/module-1-backend-b1`.** Windows and Linux container verification passed; GitHub Actions not yet run. Production Argon2 parameters are provisional and unbenchmarked. Redaction requirements are a documented carryover. **B2 (database layer: `users`, `devices`, `user_tokens` migrations and schemas): implemented, accepted by the owner and committed as `201dc64` on `feature/module-1-backend-b1` (contained in `origin/feature/module-1-backend-b1`; the former "not pushed" was stale).** Windows (48 tests) and Linux container (48 tests, fresh PostgreSQL 18.7 database) verification passed. Task labels below use the canonical scheme (M1-B1, M1-B2, M1-C0, M1-C1, M1-C2, M1-C4, M1-C5, M1-C6, M1-F, M1-D/E; carry-over CO1-CO5); the legacy-to-canonical mapping is in `docs/development-plan.md`, section "Canonical task labels and legacy mapping". **Canonical status:** M1-B1 (`4c581cf`), M1-B2 (`201dc64`), M1-C0 CI-1 Credo and M1-C1 contexts, tokens, sessions (`93c9a64`) are committed and on `origin/feature/module-1-backend-b1`; M1-C2 HTTP authentication endpoints is committed locally as `c45e6a6` and not pushed (the owner-acceptance and GitHub Actions status of M1-C1 and M1-C2 are not recorded). The race-safety concurrency test belongs to M1-C1 (written per commit `93c9a64`; its CI job is M1-C6). M1-C4, M1-C5, M1-C6, M1-F and M1-D/E are not started. **The M1-C2 endpoints must not be treated as safe for public exposure until M1-C4 (rate limiting) is implemented and verified.**
+
+**Module 1 task order (approved):** M1-C2 -> M1-C4 -> M1-C5 -> M1-C6 -> M1-F -> M1-D/E -> Module 1 completion review -> Module 2. M1-C5 is not blocked by M1-C4 in code; the approved sequence places it after. **M1-F must be complete before Module 2 begins.**
 
 **Phase 1 carry-over schedule (approved 2026-11-27; every item is Not verified until a recorded run proves it)**
-- I1 i18n setup: before the mobile login and register screens. OAS1 OpenAPI Spex, OAS2 generated TypeScript types, OAS3 drift check: Module 1 task C. SQ1 SQLite foundation: before Module 2 local persistence. CI-1 Credo: Module 1 task B. CI-2 Dialyzer: Module 1 task C. CI-3 `:concurrency` job: Module 1 task C. LD1 LiveDashboard verification (development only): Module 1 task C.
-- Assignments kept: Fake AI and BreakerSupervisor in Module 4; fake location adapters in Module 7; TaskSupervisor in Module 2 or 7 as allocated; Presence in Module 5 or 8 as allocated.
+- I1 i18n setup: before the mobile login and register screens. OAS1 OpenAPI Spex, OAS2 generated TypeScript types, OAS3 drift check: M1-C5 (legacy: Module 1 task C). SQ1 SQLite foundation (CO1): before Module 2 local persistence. CI-1 Credo: M1-C0 (legacy: Module 1 task B; committed `93c9a64`, GitHub Actions not run). CI-2 Dialyzer: M1-C6 (legacy: task C). CI-3 `:concurrency` job: M1-C6 (legacy: task C). LD1 LiveDashboard verification (development only): M1-C6 (legacy: task C).
+- Assignments kept: Fake AI and BreakerSupervisor (CO2) in Module 4; fake location adapters (CO3) in Module 7; TaskSupervisor (CO4) in Module 2 or 7 as allocated; Presence (CO5) in Module 5 or 8 as allocated.
 - Full table and open reading of the Phase 1 bullets: `docs/module-1-authentication.md` section 16.
 
 **Rules**
@@ -39,30 +41,30 @@ Agreed interpretation (2026-11-27): items assigned to later modules stay in the 
 
 **1. Phase 1 exit requirements** (all must be complete and verified before Phase 1 is marked complete)
 - **E1 Docker and fresh clone.** `docker-compose.yml` (Postgres, Phoenix dev), `.env.example`, seeds; `docker compose up` and `mix test` green on a fresh clone. *Status: Postgres service and `.env.example` exist; Phoenix is run natively (conflict C10); seeds and the fresh-clone check are not done.*
-- **E2 Authentication.** Email/password auth, per-device session tokens, password reset via the local mailbox, login rate limiting (`docs/module-1-authentication.md`, slices A and B). *Status: in progress. B1 and B2 (database layer) done; task C onward not started.*
-- **E3 Supervision and contexts.** Contexts skeleton (Accounts, Devices) and the RateLimiter in the supervision tree, which E2 requires. *Status: not started.*
+- **E2 Authentication.** Email/password auth, per-device session tokens, password reset via the local mailbox, login rate limiting (`docs/module-1-authentication.md`, slices A and B). *Status: in progress. M1-B1, M1-B2, M1-C0, M1-C1 committed (`4c581cf`, `201dc64`, `93c9a64`); M1-C2 HTTP endpoints committed locally (`c45e6a6`, not pushed). Login and register rate limiting is M1-C4 (not started); password reset is M1-F (not started). Not verified end to end.*
+- **E3 Supervision and contexts.** Contexts skeleton (Accounts, Devices; M1-C1) and the RateLimiter in the supervision tree (M1-C4), which E2 requires. *Status: Accounts and Devices contexts committed in `93c9a64` (M1-C1); the RateLimiter is not started.*
 - **E4 Mobile authentication.** Auth screens, secure token storage (expo-secure-store), mobile login. *Status: not started.*
 - **E5 i18n.** English catalogue and RTL-safe style rules, required before any mobile auth screen (decision in section 2 below). *Status: decision recorded; not installed.*
-- **E6 OpenAPI.** open_api_spex + Swagger UI; TypeScript types generated into `shared/`; drift check. *Status: not started. Scheduled in Module 1 task C.*
+- **E6 OpenAPI.** open_api_spex + Swagger UI; TypeScript types generated into `shared/`; drift check. *Status: not started. Scheduled in M1-C5 (legacy: Module 1 task C).*
 - **E7 Mobile API client from generated types.** *Status: hand-written types exist for Module 0A; generated types depend on E6.*
-- **E8 CI.** Format, ESLint, tsc and Jest run in GitHub Actions (present from Module 0A). Credo (Module 1 task B), Dialyzer (task C) and the ExUnit `:concurrency` job (task C) are outstanding. *Status: partly present.*
-- **E9 LiveDashboard.** Mounted only in development; verified and recorded (Module 1 task C). *Status: dependency present and dev route exists; verification not done.*
+- **E8 CI.** Format, ESLint, tsc and Jest run in GitHub Actions (present from Module 0A). Credo (M1-C0, committed in `93c9a64`; GitHub Actions has not run it), Dialyzer (M1-C6) and the ExUnit `:concurrency` job (M1-C6) are outstanding. *Status: partly present.*
+- **E9 LiveDashboard.** Mounted only in development; verified and recorded (M1-C6; legacy: Module 1 task C). *Status: dependency present and dev route exists; verification not done.*
 
 **Exit:** `docker compose up` + `mix test` green on a fresh clone; mobile app logs in.
 
-**2. Carry-over requirements** (scheduled for later modules; not Phase 1 exit blockers)
-- **C1 SQLite database and migration foundation** (expo-sqlite, migration runner). Originally listed in the Phase 1 mobile shell; reclassified as a prerequisite of Module 2 local persistence (agreed 2026-11-27).
-- **C2 Fake AI adapters and BreakerSupervisor.** Module 4.
-- **C3 Fake location adapters.** Module 7.
-- **C4 TaskSupervisor.** Module 2 or 7, per the existing allocation.
-- **C5 Presence.** Module 5 or 8, per the existing allocation.
+**2. Carry-over requirements** (scheduled for later modules; not Phase 1 exit blockers; labels CO1-CO5 replace the former C1-C5, which collided with Module 1 labels)
+- **CO1 SQLite database and migration foundation** (expo-sqlite, migration runner). Originally listed in the Phase 1 mobile shell; reclassified as a prerequisite of Module 2 local persistence (agreed 2026-11-27).
+- **CO2 Fake AI adapters and BreakerSupervisor.** Module 4.
+- **CO3 Fake location adapters.** Module 7.
+- **CO4 TaskSupervisor.** Module 2 or 7, per the existing allocation.
+- **CO5 Presence.** Module 5 or 8, per the existing allocation.
 
 **3. Prerequisites that must be complete before each later module begins**
 - **Before any mobile screen after Module 1:** E5 (i18n) in place.
-- **Before Module 2:** Module 1 complete (auth context, endpoints, mobile session handling); C1 (SQLite foundation); C4 if allocated to Module 2.
-- **Before Module 4:** C2 (Fake AI adapter and BreakerSupervisor); the RateLimiter from E3 reused for AI limits.
-- **Before Module 5:** Module 1 complete (devices and auth); C5 if allocated to Module 5.
-- **Before Module 7:** the Location Feasibility Gate passed (rule 1); C3 (fake location adapter); C4 if allocated to Module 7.
+- **Before Module 2:** Module 1 complete, which includes **M1-F complete** (auth context, endpoints, remaining auth slice, mobile session handling) and the Module 1 completion review; CO1 (SQLite foundation) as a prerequisite of the Module 2 mobile local-database work; CO4 if allocated to Module 2.
+- **Before Module 4:** CO2 (Fake AI adapter and BreakerSupervisor); the M1-C4 RateLimiter (E3) reused for AI limits.
+- **Before Module 5:** Module 1 complete (devices and auth); CO5 if allocated to Module 5.
+- **Before Module 7:** the Location Feasibility Gate passed (rule 1); CO3 (fake location adapter); CO4 if allocated to Module 7.
 - **Before the Phase 1 exit check:** E1–E9 verified, with recorded evidence.
 
 **i18n decision (recorded 2026-11-27).** Library stack: **i18next**, **react-i18next**, **expo-localization** (device locale), **intl-pluralrules** (plural rules). English resources first. Structure resources per locale so languages can be added later. Styles use logical start/end properties so RTL layouts can be enabled later. Not installed; to be installed in the approved step (ARCHITECTURE D27).

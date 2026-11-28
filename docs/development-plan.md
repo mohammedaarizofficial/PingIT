@@ -17,7 +17,7 @@ This plan reorganises the roadmap's Phases 0-8 into ten modules. It does not cha
 | Module | Title | Status |
 |---|---|---|
 | 0 | Foundation | In progress (implemented; acceptance items open) |
-| 1 | Authentication | In progress (B1 committed as 4c581cf and pushed; B2 database layer committed, not pushed; task C not started) |
+| 1 | Authentication | In progress (M1-B1 4c581cf, M1-B2 201dc64 and M1-C0/M1-C1 93c9a64 committed and present on `origin/feature/module-1-backend-b1`; M1-C2 c45e6a6 committed locally, not pushed; M1-C4, M1-C5, M1-C6, M1-F, M1-D/E not started). C2 endpoints must not be treated as safe for public exposure until M1-C4 is implemented and verified |
 | 2 | Core reminders | Not started |
 | 3 | Time-based notifications | Not started |
 | 4 | AI interpretation | Not started |
@@ -43,6 +43,59 @@ Suggested sequence: 0 -> 1 -> 2 -> (3 and 4 in either order) -> 5 -> 6 -> 8 -> *
 | Phase 6 Reliability and failure recovery | Module 9 | Fallback push stays an optional stretch |
 | Phase 7 Performance and load testing | Module 9 | k6 |
 | Phase 8 Portfolio packaging | Module 9 | |
+
+---
+
+## Canonical task labels and legacy mapping (Module 1 and carry-over)
+
+Recorded to remove ambiguity between Module 1 tasks and Phase 1 carry-over tasks. Module 1 labels carry the `M1-` prefix. Carry-over labels carry the `CO` prefix. Phase 1 exit items keep `E1`-`E9`. The conflict IDs `C1`-`C17` in "Open conflicts and decisions" are unrelated to either scheme and are unchanged. There is no M1-C3.
+
+| Canonical label | Meaning | Status (evidence) |
+|---|---|---|
+| M1-B1 | Password foundations (Argon2id dependency and configuration) | Committed `4c581cf`, on origin |
+| M1-B2 | Schemas and migrations (`users`, `devices`, `user_tokens`) | Committed `201dc64`, on origin |
+| M1-C0 | CI-1 Credo | Committed `93c9a64`, on origin. GitHub Actions has not run it |
+| M1-C1 | `Accounts` and `Devices` contexts, tokens, sessions | Committed `93c9a64`, on origin. Commit message: not yet accepted by the owner |
+| M1-C2 | HTTP authentication endpoints (the only meaning of M1-C2) | Committed `c45e6a6`, local, not pushed. `26da615` (LF policy for HEEx) is also local only |
+| M1-C4 | Rate limiting (RateLimiter in the supervision tree, plugs, 429 handling) | Not started |
+| M1-C5 | OpenAPI (OAS1), generated TypeScript types (OAS2), drift checks (OAS3) | Not started |
+| M1-C6 | CI-2 Dialyzer, CI-3 `:concurrency` CI job, LD1 LiveDashboard verification | Not started |
+| M1-F | Remaining auth slice: password reset, device and profile endpoints (legacy slice B) | Not started |
+| M1-D / M1-E | Mobile (SecureStore, request core, auth state / registration and login screens) | Not started |
+| CO1 | SQLite foundation (legacy roadmap C1, SQ1) | Not started |
+| CO2 | Fake AI adapters and BreakerSupervisor (the only meaning of CO2) | Not started |
+| CO3 | Fake location adapters | Not started |
+| CO4 | TaskSupervisor | Not started |
+| CO5 | Presence | Not started |
+
+**Legacy label -> canonical label.**
+
+| Legacy label | Canonical label |
+|---|---|
+| "B1" (task B1) | M1-B1 |
+| "B2" (task B2) | M1-B2 |
+| "task B" as the home of CI-1 Credo | M1-C0 |
+| "Task C" / "task C", used broadly (contexts, endpoints, limiter, OpenAPI, CI, LiveDashboard); each use is mapped individually | see the next five rows |
+| Task C: Accounts and Devices contexts; explicit per-operation changesets (record findings M2) | M1-C1 |
+| Task C: authentication plug, `/api/v1` routes, `ErrorJSON` envelope change | M1-C2 |
+| Task C: RateLimiter GenServer, its plug, rate-limit tests (E3 RateLimiter, E2 login rate limiting) | M1-C4 |
+| Task C: OAS1, OAS2, OAS3 (E6) | M1-C5 |
+| Task C: CI-2 Dialyzer, CI-3 `:concurrency` job, LD1 (E8, E9) | M1-C6 |
+| Task C: concurrency tests (race-safe duplicate email, one live session per device) | Tests written in M1-C1 (per commit `93c9a64`; no run result recorded in this plan). The CI job for them is M1-C6 |
+| Task C: ownership checks on `reminder_device_id` and device ids (record finding M3) | Open; the endpoints that need them are in M1-C2 (login device ownership) and M1-F (reminder device, devices) |
+| Task C: "Slice A tests" | Split by owner task: M1-C1, M1-C2, M1-C4 |
+| Task D / Task E (mobile) | M1-D / M1-E |
+| Task F (password reset, devices, `/me` updates) | M1-F |
+| Task G (integrated testing, security review, device verification) | Module 1 completion review |
+| Slice A / slice B | Slice A: M1-C1, M1-C2, M1-C4, M1-D, M1-E. Slice B: M1-F |
+| Roadmap carry-over C1 / C2 / C3 / C4 / C5 | CO1 / CO2 / CO3 / CO4 / CO5 |
+| Carry-over names I1, SQ1, OAS1-OAS3, CI-1 to CI-3, LD1 | Unchanged names. I1 and E5 are the same item. SQ1 is CO1. OAS items are in M1-C5, CI-1 is M1-C0, CI-2, CI-3 and LD1 are in M1-C6 |
+
+**Approved Module 1 task order:** M1-C2 (committed locally, not pushed) -> M1-C4 -> M1-C5 -> M1-C6 -> M1-F -> M1-D/E -> Module 1 completion review -> Module 2. M1-C5 is not blocked by M1-C4 in code; the approved sequence places it after M1-C4.
+
+**M1-F must be complete before Module 2 begins.** CO1 is a prerequisite for the Module 2 mobile local-database work. Module 4 depends on CO2 and reuses the M1-C4 limiter.
+
+**Exposure rule:** the M1-C2 endpoints must not be treated as safe for public exposure until M1-C4 is implemented and verified. The approved M1-C4 development defaults are in `docs/module-1-authentication.md` section 16.1.
 
 ---
 
@@ -98,7 +151,7 @@ Scaffold and health endpoint tested; app-to-backend connectivity confirmed; CI (
 
 ## MODULE 1 — AUTHENTICATION
 
-**Status:** In progress. B1 (Argon2 dependency and configuration) is committed as 4c581cf on `feature/module-1-backend-b1`, pushed to origin, and independently reviewed. B2 (database layer: migrations and schemas) implemented, accepted by the owner and committed. The race-safety concurrency test is assigned to task C, which is not started. Redaction requirements are a documented carryover (`docs/module-1-authentication.md` section 11; `docs/module-1-record.md`).
+**Status:** In progress. Task labels: see "Canonical task labels and legacy mapping" above. M1-B1 (Argon2 dependency and configuration) is committed as 4c581cf on `feature/module-1-backend-b1`, pushed to origin, and independently reviewed. M1-B2 (database layer: migrations and schemas) implemented, accepted by the owner and committed as 201dc64 (on origin). M1-C0 (CI-1 Credo) and M1-C1 (contexts, tokens, sessions) are committed as 93c9a64 (on origin; per its commit message, M1-C1 is not yet accepted by the owner and GitHub Actions has not run). M1-C2 (HTTP authentication endpoints) is committed locally as c45e6a6 and not pushed. M1-C4, M1-C5, M1-C6, M1-F and M1-D/E are not started. The C2 endpoints must not be treated as safe for public exposure until M1-C4 is implemented and verified. Redaction requirements are a documented carryover (`docs/module-1-authentication.md` section 11; `docs/module-1-record.md`).
 
 ### 1. Goal
 Users can register, log in and out on a device, and every protected API call is authorized server-side.
@@ -110,7 +163,7 @@ Registration and login (email + password, min 12 chars); opaque per-device sessi
 Auth screens, secure token storage (expo-secure-store), API client with auth headers (`Authorization`, `X-Device-Id`), logout, handling `401`/`force_logout`, no tokens in logs.
 
 ### 4. Backend responsibilities
-`accounts` and `devices` contexts, password hashing (Argon2id via `argon2_elixir`, approved 2026-11-27; native build check is a prerequisite), token issue/verify/revoke, auth plug, rate limiting on login/reset (ETS limiter), non-enumerating forgot-password, redaction of `password`/`token` in logs.
+`accounts` and `devices` contexts, password hashing (Argon2id via `argon2_elixir`, approved 2026-11-27; native build check is a prerequisite), token issue/verify/revoke, auth plug, rate limiting on login/reset (ETS limiter; login and register limiting is M1-C4, forgot/reset limiting is M1-F), non-enumerating forgot-password, redaction of `password`/`token` in logs.
 
 ### 5. API/database dependencies
 `API_SPEC.md` sections 2-3. Tables: `users`, `user_tokens`, `devices`. Mailer (Swoosh dev mailbox).
@@ -165,7 +218,7 @@ ConnCase CRUD tests; DataCase constraints; ownership/BOLA tests; validation test
 CRUD works end to end between app and local server; another user's reminder returns 404/403; stale `lock_version` returns 409 with the current resource.
 
 ### 9. Dependencies on earlier modules
-Module 0, Module 1.
+Module 0, Module 1. **M1-F must be complete before Module 2 begins**, and Module 1 must pass its completion review. CO1 (SQLite foundation) is a prerequisite for the Module 2 mobile local-database work; CO4 (TaskSupervisor) if allocated to Module 2.
 
 ### 10. Conditions required before the module can be marked complete
 Contract section agreed and in sync with code; backend and mobile tests run and recorded; code review completed; no unresolved ownership gaps.
@@ -245,7 +298,7 @@ Never send unnecessary personal data to the provider; AI output validated agains
 With the Fake provider: a draft becomes a proposal, the user confirms, the reminder becomes active; provider failure never crashes request handling; jobs retry/snooze as documented.
 
 ### 9. Dependencies on earlier modules
-Modules 0, 1, 2. Real-time delivery of results depends on Module 8; until then clients poll `GET /reminders/:id` or `/sync`.
+Modules 0, 1, 2. **CO2 (Fake AI adapters and BreakerSupervisor)** is carried into this module and Module 4 depends on it. Module 4 reuses the **M1-C4** limiter for AI limits. Real-time delivery of results depends on Module 8; until then clients poll `GET /reminders/:id` or `/sync`.
 
 ### 10. Conditions required before the module can be marked complete
 Failure matrix tests run and recorded; evaluation results recorded only if actually run; conflicts C3 and C4 resolved or explicitly deferred; code review done.

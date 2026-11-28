@@ -2,7 +2,11 @@
 
 Implementation record for Module 1 (Authentication). Each step records real results. Nothing here is claimed beyond what was run.
 
-## B1 — Argon2id dependency and configuration
+Labels: this record uses the canonical task labels (M1-B1, M1-B2, M1-C0, M1-C1, M1-C2, M1-C4, M1-C5, M1-C6, M1-F, M1-D/E). Legacy "B1", "B2" and "task C" are mapped in `docs/development-plan.md`, section "Canonical task labels and legacy mapping".
+
+**Recorded so far:** M1-B1 and M1-B2 (below) have recorded verification. M1-C0 (CI-1 Credo) and M1-C1 (contexts, tokens, sessions) are committed as `93c9a64` and present on `origin/feature/module-1-backend-b1`. M1-C2 (HTTP authentication endpoints) is committed locally as `c45e6a6`, not pushed. **No verification run for M1-C0, M1-C1 or M1-C2 is recorded in this file**, and no owner acceptance of M1-C1 or M1-C2 is recorded. Their records are to be added here. The M1-C2 endpoints must not be treated as safe for public exposure until M1-C4 (rate limiting) is implemented and verified.
+
+## M1-B1 (legacy: B1) — Argon2id dependency and configuration
 
 ### Argon2 parameters (provisional)
 
@@ -64,9 +68,9 @@ Results are recorded as they were run. Commands were run from `server/` after lo
 - Benchmark of the production parameters.
 - Physical-device testing: not applicable to B1.
 
-## B2 — Database layer (migrations and schemas)
+## M1-B2 (legacy: B2) — Database layer (migrations and schemas)
 
-**Status: implemented, accepted by the owner and committed on `feature/module-1-backend-b1` (not pushed).** The race-safety concurrency test is assigned to task C.
+**Status: implemented, accepted by the owner and committed as `201dc64` on `feature/module-1-backend-b1`. `201dc64` is contained in `origin/feature/module-1-backend-b1` (checked 2026-11-28 with `git branch -r --contains`); the earlier text "not pushed" was stale.** The race-safety concurrency test is assigned to M1-C1 (legacy: task C); its CI job is M1-C6.
 
 ### Scope
 - Migrations, in order: `20261128100001_enable_citext` (citext extension, reversible), `20261128100002_create_users`, `20261128100003_create_devices`, `20261128100004_create_user_tokens`, and `20261128100005_add_users_reminder_device` (the `reminder_device_id` FK, added after `devices` exists).
@@ -94,15 +98,15 @@ Resolved before acceptance:
 - **L1:** a test whose name claimed identical-case uniqueness was renamed to describe the letter-case test it actually runs.
 
 Deferred:
-- **M2 (task C):** the schema changesets cast ownership and security fields (`user_id`, `reminder_device_id`, `device_id`, `token_hash`, `revoked_at`, `settings`). Task C must use explicit, per-operation changesets.
-- **M3 (task C):** nothing in the database ensures that `reminder_device_id` or `user_tokens.device_id` belongs to the same user. Ownership checks belong to the endpoints (section 5.5). A composite foreign key is an option for task C to decide.
+- **M2 (M1-C1; legacy: task C):** the schema changesets cast ownership and security fields (`user_id`, `reminder_device_id`, `device_id`, `token_hash`, `revoked_at`, `settings`). M1-C1 must use explicit, per-operation changesets. (Commit `93c9a64` reports explicit changesets; this finding has not been re-reviewed or closed in this record.)
+- **M3 (M1-C1/M1-C2/M1-F; legacy: task C):** nothing in the database ensures that `reminder_device_id` or `user_tokens.device_id` belongs to the same user. Ownership checks belong to the endpoints (section 5.5). A composite foreign key is an option to decide. Not closed in this record.
 - **L2:** the suite does not cover every NOT NULL column, or index presence (verified with ad hoc queries).
 - **L3:** no index on `users.reminder_device_id`.
 - **L4:** rollback is verified manually, not automated.
 - **L5:** no `CHECK (planned_region_count >= 0)`; it is not in the specification.
 
-### Concurrency (assigned to task C)
-Race-safe duplicate-email handling is provided by the unique index on `users.email`, which B2 implements. The concurrency test (`:concurrency`, outside the Ecto sandbox; CI-3) is assigned to task C (section 16). B2 does not claim race-safety by test.
+### Concurrency (assigned to M1-C1; CI job M1-C6)
+Race-safe duplicate-email handling is provided by the unique index on `users.email`, which B2 implements. The concurrency test (`:concurrency`, outside the Ecto sandbox; CI-3) is assigned to M1-C1 (legacy: task C; section 16), with the CI job in M1-C6. M1-B2 does not claim race-safety by test.
 
 ### Not verified
 - GitHub Actions CI. The branch has no upstream and has not been pushed.
