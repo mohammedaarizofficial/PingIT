@@ -1,8 +1,16 @@
-export type ApiErrorKind = 'config' | 'network' | 'http' | 'invalid_response';
+export type ApiErrorKind =
+  | 'config'
+  | 'network'
+  | 'http'
+  | 'unauthorized'
+  | 'rate_limited'
+  | 'invalid_response';
 
 export type ApiErrorInfo = {
   /** HTTP status of a non-2xx response. */
   status?: number;
+  /** `Retry-After` seconds of a 429 response, when the header is a non-negative integer. */
+  retryAfterSeconds?: number;
   /** `error.code` from the API error envelope, when present. */
   code?: string;
   /**
@@ -19,6 +27,7 @@ export type ApiErrorInfo = {
 export class ApiError extends Error {
   readonly status?: number;
   readonly code?: string;
+  readonly retryAfterSeconds?: number;
   readonly details?: Record<string, string[]>;
 
   constructor(
@@ -30,6 +39,7 @@ export class ApiError extends Error {
     this.name = 'ApiError';
     this.status = info.status;
     this.code = info.code;
+    this.retryAfterSeconds = info.retryAfterSeconds;
     this.details = info.details;
   }
 }

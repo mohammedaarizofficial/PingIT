@@ -14,6 +14,9 @@ export const colors = {
   onAccent: '#0B0D10', // text/indicator on an accent-coloured fill (same as background)
   danger: '#FF8A80', // error text and borders
   shadow: '#000000', // shadow colour only
+  // Recording only: the Record tab button and recording-related states. Nothing else is red.
+  recording: '#E53935',
+  onRecording: '#FFFFFF',
 } as const;
 
 export const spacing = {
@@ -36,6 +39,18 @@ export const sizes = {
   touchTarget: 44,
   icon: 24,
   iconSmall: 18,
+  /** Mic on the large Record screen button. */
+  iconLarge: 40,
+  /** Raised Record button in the tab bar. */
+  fab: 56,
+  /** Large microphone button on the Record screen. */
+  micLarge: 88,
+  /** Static ring around the recording controls. */
+  ring: 3,
+  /** Status dot. */
+  dot: 12,
+  /** Tab bar height above the bottom safe-area inset. */
+  tabBar: 52,
 } as const;
 
 export const borders = {

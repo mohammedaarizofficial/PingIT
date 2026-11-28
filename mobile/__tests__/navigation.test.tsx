@@ -1,3 +1,5 @@
+import { Slot } from 'expo-router';
+import { render, screen as rtlScreen } from '@testing-library/react-native';
 import { renderRouter, screen } from 'expo-router/testing-library';
 
 import TabsLayout from '../src/app/(tabs)/_layout';
@@ -5,9 +7,31 @@ import HouseholdRoute from '../src/app/(tabs)/household';
 import HomeRoute from '../src/app/(tabs)/index';
 import ProfileRoute from '../src/app/(tabs)/profile';
 import RemindersRoute from '../src/app/(tabs)/reminders';
+import RecordRoute from '../src/app/(tabs)/record';
 import DevHealthRoute from '../src/app/dev/health';
+import { colors } from '../src/theme';
+import { RemindersProvider } from '../src/features/reminders/RemindersProvider';
+
+jest.mock('../src/auth/AuthProvider', () => ({
+  useAuth: () => ({
+    status: 'signed-out',
+    user: null,
+    sessionExpired: false,
+    storageReadFailed: false,
+    retry: jest.fn(),
+    signOut: jest.fn(),
+    signIn: jest.fn(),
+    authRequest: jest.fn(),
+  }),
+}));
 
 const routes = {
+  _layout: () => (
+    <RemindersProvider>
+      <Slot />
+    </RemindersProvider>
+  ),
+  '(tabs)/record': RecordRoute,
   '(tabs)/_layout': TabsLayout,
   '(tabs)/index': HomeRoute,
   '(tabs)/reminders': RemindersRoute,
@@ -20,29 +44,60 @@ describe('navigation (real expo-router test renderer)', () => {
   it('serves / as the Home tab (the (tabs) group is the root, no redirect route needed)', async () => {
     await renderRouter(routes, { initialUrl: '/' });
     expect(screen).toHavePathname('/');
-    expect(screen.getByLabelText('Home, tab, 1 of 4').props.accessibilityState.selected).toBe(true);
-    expect(screen.getByText('Your reminders overview is coming soon.')).toBeTruthy();
+    expect(screen.getByLabelText('Home, tab, 1 of 3').props.accessibilityState.selected).toBe(true);
+    expect(screen.getByText('Pick up groceries')).toBeTruthy();
   });
 
-  it('renders exactly four tabs, in order, with translated labels', async () => {
+  it('renders exactly three tabs (Home, Record, Profile), in order', async () => {
     await renderRouter(routes, { initialUrl: '/' });
-    // React Navigation labels each tab "<title>, tab, <n> of <total>".
-    const tabs = screen.getAllByLabelText(/, tab, \d of \d$/);
+    // React Navigation labels each tab "<title>, tab, <n> of <total>"; Record is a custom button.
+    const tabs = screen.getAllByLabelText(/^(Home|Record|Profile)(, tab, \d of \d)?$/);
     expect(tabs.map((tab) => tab.props.accessibilityLabel)).toEqual([
-      'Home, tab, 1 of 4',
-      'Reminders, tab, 2 of 4',
-      'Household, tab, 3 of 4',
-      'Profile, tab, 4 of 4',
+      'Home, tab, 1 of 3',
+      'Record',
+      'Profile, tab, 3 of 3',
     ]);
   });
 
-  it.each([
-    ['/reminders', 'Reminders are coming soon.'],
-    ['/household', 'Household sharing is coming soon.'],
-    ['/profile', 'Your profile is coming soon.'],
-  ])('renders the placeholder at %s', async (url, text) => {
+  it('uses the recording red token for the Record button, and the accent for the selected tab', async () => {
+    await renderRouter(routes, { initialUrl: '/' });
+    const record = screen.getByRole('button', { name: 'Record' });
+    expect(record).toHaveStyle({ backgroundColor: '#E53935' });
+    expect(colors.recording).toBe('#E53935');
+    expect(colors.onRecording).toBe('#FFFFFF');
+    expect(record.props.accessibilityState.selected).toBe(false);
+    expect(screen.getByLabelText('Home, tab, 1 of 3').props.accessibilityState.selected).toBe(true);
+  });
+
+  it('keeps Reminders and Household out of the tab bar', async () => {
+    await renderRouter(routes, { initialUrl: '/' });
+    expect(screen.queryByLabelText(/^Reminders/)).toBeNull();
+    expect(screen.queryByLabelText(/^Household/)).toBeNull();
+  });
+
+  it('marks the Record button as selected on /record', async () => {
+    await renderRouter(routes, { initialUrl: '/record' });
+    expect(screen.getByRole('button', { name: 'Record' }).props.accessibilityState.selected).toBe(true);
+  });
+
+  it('renders the placeholder at /profile', async () => {
+    await renderRouter(routes, { initialUrl: '/profile' });
+    expect(screen.getByText('Sign in to PingIT')).toBeTruthy();
+  });
+
+  // In SDK 58, `href: null` hides a tab AND redirects its URL to the first route.
+  it.each(['/reminders', '/household'])('%s is not reachable as a tab route (redirects to /)', async (url) => {
     await renderRouter(routes, { initialUrl: url });
-    expect(screen.getByText(text)).toBeTruthy();
+    expect(screen).toHavePathname('/');
+    expect(screen.getByText('Pick up groceries')).toBeTruthy();
+  });
+
+  it.each([
+    [RemindersRoute, 'Reminders are coming soon.'],
+    [HouseholdRoute, 'Household sharing is coming soon.'],
+  ])('keeps the feature screen renderable', async (Screen, text) => {
+    await render(<Screen />);
+    expect(rtlScreen.getByText(text)).toBeTruthy();
   });
 
   it('wraps the dev-only link in a 44 px touch-target container', async () => {

@@ -1,15 +1,18 @@
 import { Pressable, StyleSheet, View } from 'react-native';
 
 import { borders, colors, motion, radius, sizes, spacing } from '../../theme';
+import { Icon, type IconName } from './Icon';
 import { LoadingIndicator } from './LoadingIndicator';
 import { Text } from './Text';
 
 export type ButtonProps = {
   label: string;
   onPress?: () => void;
-  variant?: 'primary' | 'secondary';
+  variant?: 'primary' | 'secondary' | 'recording';
   disabled?: boolean;
   loading?: boolean;
+  /** Optional leading icon (hidden from accessibility; the label names the button). */
+  icon?: IconName;
   testID?: string;
 };
 
@@ -19,10 +22,14 @@ export function Button({
   variant = 'primary',
   disabled = false,
   loading = false,
+  icon,
   testID,
 }: ButtonProps) {
   const inactive = disabled || loading;
   const primary = variant === 'primary';
+  const recording = variant === 'recording';
+  const filled = primary || recording;
+  const labelColor = recording ? colors.onRecording : primary ? colors.onAccent : colors.textPrimary;
 
   return (
     <Pressable
@@ -34,7 +41,7 @@ export function Button({
       onPress={inactive ? undefined : onPress}
       style={({ pressed }) => [
         styles.base,
-        primary ? styles.primary : styles.secondary,
+        primary ? styles.primary : recording ? styles.recording : styles.secondary,
         pressed && { opacity: motion.pressedOpacity },
         inactive && { opacity: motion.disabledOpacity },
       ]}
@@ -42,10 +49,15 @@ export function Button({
       <View style={styles.content}>
         {loading && (
           <View style={styles.indicator}>
-            <LoadingIndicator size="small" color={primary ? colors.onAccent : colors.accent} />
+            <LoadingIndicator size="small" color={filled ? labelColor : colors.accent} />
           </View>
         )}
-        <Text variant="label" style={{ color: primary ? colors.onAccent : colors.textPrimary }}>
+        {icon && !loading && (
+          <View style={styles.indicator}>
+            <Icon name={icon} size={sizes.icon} color={labelColor} />
+          </View>
+        )}
+        <Text variant="label" style={{ color: labelColor }}>
           {label}
         </Text>
       </View>
@@ -63,6 +75,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   primary: { backgroundColor: colors.accent },
+  recording: { backgroundColor: colors.recording },
   secondary: {
     backgroundColor: colors.surface,
     borderWidth: borders.width,

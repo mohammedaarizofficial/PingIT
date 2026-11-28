@@ -6,16 +6,47 @@
     "home": "Home",
     "reminders": "Reminders",
     "household": "Household",
-    "profile": "Profile"
+    "profile": "Profile",
+    "record": "Record"
   },
   "home": {
     "title": "Home",
     "comingSoon": "Your reminders overview is coming soon.",
-    "devHealthLink": "Open backend diagnostic"
+    "devHealthLink": "Open backend diagnostic",
+    "sections": {
+      "today": "Today",
+      "upcoming": "Upcoming"
+    },
+    "noDate": "No date",
+    "tomorrow": "Tomorrow",
+    "status": {
+      "done": "Done",
+      "open": "Open"
+    },
+    "toggleHint": "Double tap to mark as done or open.",
+    "empty": {
+      "title": "No reminders yet",
+      "message": "Record your first reminder by voice or by typing it.",
+      "cta": "Record a reminder"
+    },
+    "dayHeader": {
+      "today": "Today · {{date}}",
+      "tomorrow": "Tomorrow · {{date}}"
+    }
   },
   "reminders": {
     "title": "Reminders",
-    "comingSoon": "Reminders are coming soon."
+    "comingSoon": "Reminders are coming soon.",
+    "status": {
+      "pending": "Pending",
+      "completed": "Completed"
+    },
+    "categoryLabel": "Category",
+    "category": {
+      "shopping": "Shopping",
+      "work": "Work",
+      "personal": "Personal"
+    }
   },
   "household": {
     "title": "Household",
@@ -23,11 +54,108 @@
   },
   "profile": {
     "title": "Profile",
-    "comingSoon": "Your profile is coming soon."
+    "comingSoon": "Your profile is coming soon.",
+    "loading": "Loading your account",
+    "unreachable": {
+      "title": "Server not reachable",
+      "message": "The server could not be reached. Your sign-in is kept. Check your connection and try again.",
+      "retry": "Retry"
+    },
+    "signedOut": {
+      "title": "Sign in to PingIT",
+      "message": "Signing in gives you access to your personal reminders and account features.",
+      "login": "Log in",
+      "register": "Create account",
+      "sessionEnded": "Your session has ended. Sign in again.",
+      "storageFailed": "Your saved session could not be read."
+    },
+    "account": {
+      "title": "Your account",
+      "signOut": "Sign out"
+    }
   },
   "devHealth": {
     "testConnection": "Test backend connection",
     "connected": "Backend connected",
     "genericError": "Something went wrong while contacting the backend."
+  },
+  "common": {
+    "demoBadge": "Demo"
+  },
+  "record": {
+    "title": "Record",
+    "demo": {
+      "title": "Demo mode",
+      "message": "Voice capture is simulated. Nothing is recorded or sent. Typed reminders use a demo parser, not AI."
+    },
+    "voice": {
+      "start": "Start recording",
+      "stop": "Stop",
+      "idleHint": "Tap the button to start a simulated recording.",
+      "recording": "Recording (simulated)",
+      "elapsedLabel": "Elapsed time {{time}}",
+      "processing": "Interpreting…",
+      "transcriptLabel": "Simulated transcript",
+      "transcript": "Remind me to get milk when I visit the grocery store."
+    },
+    "preview": {
+      "heading": "Preview",
+      "titleLabel": "Title",
+      "triggerLabel": "Trigger",
+      "voiceTitle": "Get milk",
+      "voiceTrigger": "When I visit a grocery store",
+      "locationNote": "Location trigger: not active in this demo.",
+      "textDescription": "Typed reminder (demo parser)",
+      "save": "Save",
+      "discard": "Discard"
+    },
+    "text": {
+      "label": "Or type a reminder",
+      "placeholder": "For example: call the dentist",
+      "preview": "Preview",
+      "errorEmpty": "Enter a reminder first."
+    },
+    "saved": {
+      "title": "Reminder saved (demo)",
+      "another": "Record another",
+      "viewHome": "View on Home"
+    }
+  },
+  "auth": {
+    "showPassword": "Show",
+    "hidePassword": "Hide",
+    "showPasswordLabel": "Show password",
+    "hidePasswordLabel": "Hide password",
+    "fields": {
+      "displayName": "Display name",
+      "email": "Email",
+      "password": "Password",
+      "confirmPassword": "Confirm password"
+    },
+    "errors": {
+      "notConnected": "Live sign-in is not connected yet.",
+      "generic": "Something went wrong. Please try again."
+    },
+    "validation": {
+      "emailRequired": "Enter your email.",
+      "emailInvalid": "Enter a valid email address.",
+      "passwordRequired": "Enter your password.",
+      "passwordTooShort": "Use at least 12 characters.",
+      "passwordTooLong": "Password is too long.",
+      "confirmMismatch": "The passwords do not match.",
+      "displayNameRequired": "Enter your name.",
+      "displayNameTooLong": "Use at most 100 characters."
+    },
+    "login": {
+      "title": "Log in",
+      "submit": "Log in",
+      "noAccount": "Need an account? Create one"
+    },
+    "register": {
+      "title": "Create account",
+      "submit": "Create account",
+      "haveAccount": "Already have an account? Log in",
+      "success": "If these details are valid, you can now sign in."
+    }
   }
 }

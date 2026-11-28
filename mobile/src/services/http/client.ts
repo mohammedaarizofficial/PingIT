@@ -135,10 +135,15 @@ export async function request<T = unknown>(path: string, options: RequestOptions
       } catch {
         // Non-JSON error body: keep status only.
       }
-      throw new ApiError('http', `Backend responded with HTTP ${response.status}.`, {
-        status: response.status,
-        ...envelope,
-      });
+      const message = `Backend responded with HTTP ${response.status}.`;
+      const info = { status: response.status, ...envelope };
+      if (response.status === 401) throw new ApiError('unauthorized', message, info);
+      if (response.status === 429) {
+        const retryAfter = response.headers?.get?.('retry-after')?.trim();
+        const retryAfterSeconds = retryAfter && /^\d{1,9}$/.test(retryAfter) ? Number(retryAfter) : undefined;
+        throw new ApiError('rate_limited', message, { ...info, retryAfterSeconds });
+      }
+      throw new ApiError('http', message, info);
     }
 
     if (response.status === 204) return undefined as T;
