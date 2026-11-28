@@ -3,9 +3,8 @@ defmodule PingitServer.Accounts.TimeZone do
   IANA time zone validation (module-1-authentication.md section 5.1: invalid timezone is a 422).
 
   Uses the time zone database configured for Elixir (`Calendar.get_time_zone_database/0`).
-  With no IANA database configured, only `Etc/UTC` is accepted and other zones are rejected.
-  Configuring a full database (for example the proposed `tzdata` dependency, pending
-  owner approval) makes this check cover all IANA zones without code changes.
+  The `tzdata` database is configured in `config/config.exs`, so all IANA zones are accepted.
+  Without a configured database only `Etc/UTC` would be accepted.
   """
 
   @doc "True when `zone` is a zone name the configured time zone database recognises."

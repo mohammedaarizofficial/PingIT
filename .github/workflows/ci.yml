@@ -81,6 +81,9 @@ jobs:
       - name: Run tests
         run: mix test --warnings-as-errors
 
+      - name: Check OpenAPI export is up to date
+        run: mix openapi.export --check
+
   mobile:
     name: Mobile (Expo / TypeScript)
     runs-on: ubuntu-latest

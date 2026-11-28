@@ -81,5 +81,17 @@ defmodule PingitServerWeb.Router do
       live_dashboard "/dashboard", metrics: PingitServerWeb.Telemetry
       forward "/mailbox", Plug.Swoosh.MailboxPreview
     end
+
+    # OpenAPI document and Swagger UI (development only; the UI loads its assets from a CDN).
+    pipeline :openapi do
+      plug OpenApiSpex.Plug.PutApiSpec, module: PingitServerWeb.ApiSpec
+    end
+
+    scope "/api" do
+      pipe_through :openapi
+
+      get "/openapi", OpenApiSpex.Plug.RenderSpec, []
+      get "/docs", OpenApiSpex.Plug.SwaggerUI, path: "/api/openapi"
+    end
   end
 end

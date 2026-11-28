@@ -69,6 +69,9 @@ config :logger, :default_formatter,
 # IANA time zone database (approved dependency: tzdata). Used by Accounts.TimeZone.
 config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
 
+# OpenAPI document (PingitServerWeb.ApiSpec). The spec is built once and cached in :persistent_term.
+config :open_api_spex, :cache_adapter, OpenApiSpex.Plug.PersistentTermCache
+
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
