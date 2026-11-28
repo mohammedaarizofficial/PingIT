@@ -1,21 +1,40 @@
 defmodule PingitServerWeb.ErrorJSON do
   @moduledoc """
-  This module is invoked by your endpoint in case of errors on JSON requests.
+  JSON error envelope (API_SPEC.md section 1):
 
-  See config/config.exs.
+      {"error": {"code": "...", "message": "...", "details": {}}}
+
+  Messages are fixed and generic. They never echo request data, account state,
+  exception text or stack traces. `details` is empty unless a caller passes field
+  messages (see `PingitServerWeb.FallbackController`).
+
+  Invoked by the endpoint for errors raised before or outside controllers (see
+  `render_errors` in config/config.exs) and by plugs and controllers directly.
   """
 
-  # If you want to customize a particular status code,
-  # you may add your own clauses, such as:
-  #
-  # def render("500.json", _assigns) do
-  #   %{errors: %{detail: "Internal Server Error"}}
-  # end
+  @messages %{
+    "bad_request" => "The request is invalid.",
+    "unauthorized" => "Authentication failed.",
+    "not_found" => "The requested resource was not found.",
+    "validation_failed" => "The request could not be processed.",
+    "internal_error" => "An internal error occurred."
+  }
 
-  # By default, Phoenix returns the status message from
-  # the template name. For example, "404.json" becomes
-  # "Not Found".
-  def render(template, _assigns) do
-    %{errors: %{detail: Phoenix.Controller.status_message_from_template(template)}}
+  def render(template, assigns) do
+    code = code_for(template)
+    details = if is_map(assigns), do: Map.get(assigns, :details, %{}), else: %{}
+
+    %{error: %{code: code, message: Map.fetch!(@messages, code), details: details}}
+  end
+
+  # Statuses without a dedicated code map to the nearest generic one.
+  defp code_for(template) do
+    case Integer.parse(template) do
+      {401, _} -> "unauthorized"
+      {404, _} -> "not_found"
+      {422, _} -> "validation_failed"
+      {status, _} when status in 400..499 -> "bad_request"
+      _ -> "internal_error"
+    end
   end
 end

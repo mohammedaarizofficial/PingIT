@@ -14,6 +14,14 @@ defmodule PingitServerWeb.Router do
     plug :accepts, ["json"]
   end
 
+  pipeline :authenticated do
+    plug PingitServerWeb.Plugs.Authenticate
+  end
+
+  pipeline :device_checked do
+    plug PingitServerWeb.Plugs.RequireDevice
+  end
+
   scope "/", PingitServerWeb do
     pipe_through :browser
 
@@ -24,6 +32,25 @@ defmodule PingitServerWeb.Router do
     pipe_through :api
 
     get "/health", HealthController, :show
+  end
+
+  scope "/api/v1", PingitServerWeb do
+    pipe_through :api
+
+    post "/auth/register", AuthController, :register
+    post "/auth/login", AuthController, :login
+  end
+
+  scope "/api/v1", PingitServerWeb do
+    pipe_through [:api, :authenticated]
+
+    delete "/auth/session", AuthController, :logout
+  end
+
+  scope "/api/v1", PingitServerWeb do
+    pipe_through [:api, :authenticated, :device_checked]
+
+    get "/me", MeController, :show
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development

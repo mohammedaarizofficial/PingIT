@@ -16,7 +16,10 @@ config :pingit_server, PingitServerWeb.Endpoint,
   url: [host: "localhost"],
   adapter: Bandit.PhoenixAdapter,
   render_errors: [
-    formats: [html: PingitServerWeb.ErrorHTML, json: PingitServerWeb.ErrorJSON],
+    # JSON is first: it is the fallback format when a request has no Accept header
+    # (mobile clients, and errors raised before routing such as malformed JSON bodies).
+    # Browsers send Accept: text/html and still get HTML.
+    formats: [json: PingitServerWeb.ErrorJSON, html: PingitServerWeb.ErrorHTML],
     layout: false
   ],
   pubsub_server: PingitServer.PubSub,
