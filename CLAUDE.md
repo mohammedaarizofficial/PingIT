@@ -19,7 +19,7 @@ PingIT is an AI-powered reminder mobile app. Initial target platform: **iOS** (d
 .claude/settings.json
 docs/             Approved product/architecture docs + development plan (see section 10)
 infrastructure/   compose.yaml (local PostgreSQL 18 only) and load-env.ps1 (Windows env loader)
-server/           Phoenix 1.8 app `pingit_server` (module PingitServer). Skeleton only: default page, Repo, Endpoint, Telemetry, tests scaffolding. No domain code yet.
+server/           Phoenix 1.8 app `pingit_server` (module PingitServer). Module 1 B1 (`argon2_elixir` dependency and Argon2 configuration) and B2 (`users`, `devices` and `user_tokens` migrations and schemas). Default page, Repo, Endpoint, Telemetry, tests scaffolding. No authentication contexts or endpoints yet.
 .env.example      Template for local env (Postgres settings). Real `.env` is git-ignored.
 install.bat       Windows Elixir installer helper
 CLAUDE.md         This file

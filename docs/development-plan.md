@@ -17,7 +17,7 @@ This plan reorganises the roadmap's Phases 0-8 into ten modules. It does not cha
 | Module | Title | Status |
 |---|---|---|
 | 0 | Foundation | In progress (implemented; acceptance items open) |
-| 1 | Authentication | Not started |
+| 1 | Authentication | In progress (B1 committed as 4c581cf and pushed; B2 database layer committed, not pushed; task C not started) |
 | 2 | Core reminders | Not started |
 | 3 | Time-based notifications | Not started |
 | 4 | AI interpretation | Not started |
@@ -98,7 +98,7 @@ Scaffold and health endpoint tested; app-to-backend connectivity confirmed; CI (
 
 ## MODULE 1 — AUTHENTICATION
 
-**Status:** Not started
+**Status:** In progress. B1 (Argon2 dependency and configuration) is committed as 4c581cf on `feature/module-1-backend-b1`, pushed to origin, and independently reviewed. B2 (database layer: migrations and schemas) implemented, accepted by the owner and committed. The race-safety concurrency test is assigned to task C, which is not started. Redaction requirements are a documented carryover (`docs/module-1-authentication.md` section 11; `docs/module-1-record.md`).
 
 ### 1. Goal
 Users can register, log in and out on a device, and every protected API call is authorized server-side.

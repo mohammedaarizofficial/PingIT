@@ -1,6 +1,6 @@
 # Module 1 — Authentication: approved plan
 
-Follows `docs/module-template.md`. **Status: In progress (B1 implemented, under review; see `docs/module-1-record.md`).** Decisions below were approved on 2026-11-27. This file records decisions and the implementation sequence. Nothing here is implemented, tested or verified yet.
+Follows `docs/module-template.md`. **Status: In progress B1 implemented, independently reviewed, committed and pushed as `4c581cf` (branch `feature/module-1-backend-b1`). B2 (database layer) implemented, accepted by the owner and committed. Task C not started. See `docs/module-1-record.md`.** Decisions below were approved on 2026-11-27. This file records decisions and the implementation sequence. Nothing here is implemented, tested or verified yet.
 
 Source of truth order: `docs/DEVELOPMENT_ROADMAP.md` (Revision 3), then `docs/development-plan.md` Module 1, then `docs/API_SPEC.md`, `docs/DATABASE_SCHEMA.md` and `docs/ARCHITECTURE.md`. Where the approved decisions below change an earlier document, the affected document has been updated to match.
 
@@ -343,14 +343,14 @@ Each step records real results. No step is marked complete without them.
 - Orchestration and documentation: the main session.
 
 ## 22. Actual test results
-Not run. To be recorded per step in `docs/module-1-record.md`.
+Recorded per step in `docs/module-1-record.md`. B1: Windows `mix test --warnings-as-errors` 22 passed; Linux container 22 passed. B2: Windows `mix test --warnings-as-errors` 48 passed; Linux container 48 passed on a fresh PostgreSQL 18.7 database. GitHub Actions not run.
 
 ## 23. Completion status
-**In progress.** Decisions approved 2026-11-27. Task B1 (Argon2 dependency and configuration) implemented 2026-11-28, pending owner review. Task B2 not started.
+**In progress.** Decisions approved 2026-11-27. Task B1 (Argon2 dependency and configuration) implemented 2026-11-28, independently reviewed, committed and pushed as `4c581cf`. Task B2 (database layer) implemented, accepted by the owner and committed. Task C not started. Redaction requirements (section 11) are a documented carryover.
 
 ## 24. Handover notes
-- Module 1 is approved in plan but not implemented. Nothing in this document has been tested.
-- Module 0A is still uncommitted. Its health endpoint and mobile client are the base for Module 1.
+- Module 1 plan is approved. B1 and B2 are implemented and committed; task C onward is not implemented. B1 verification is recorded in `docs/module-1-record.md`.
+- Module 0A is committed on `feat/module-0-foundation` (7329b4e) and not merged to `main`. Its health endpoint and mobile client are the base for Module 1.
 - Expo Router, RNTL, Argon2id and the other dependencies must each be installed with an approved install step, and the installed versions recorded.
 - The carry-over items in section 16 must not be marked complete without recorded evidence.
 - Confirm the roadmap Phase 1 reading in section 16 before editing the roadmap's Phase 1 bullets.

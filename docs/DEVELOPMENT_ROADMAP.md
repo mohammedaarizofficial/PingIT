@@ -4,11 +4,11 @@ Status: **Revision 3 — portfolio scope** · Last updated 2026-11-27 (geofencin
 
 **Current status (2026-11-27)**
 - Previous Phase 0 (mobile feasibility PoC) has been **replaced by the Location Feasibility Gate** (below).
-- **Module 0A (application foundation): implemented and locally verified, not yet committed.** Health endpoint, Expo app scaffold, CI workflow. See `docs/module-0a-record.md`. Tests that were actually run are listed in that record.
+- **Module 0A (application foundation): implemented and locally verified; committed on `feat/module-0-foundation` (7329b4e), not merged to `main`.** Health endpoint, Expo app scaffold, CI workflow. See `docs/module-0a-record.md`. Tests that were actually run are listed in that record.
 - **Location Feasibility Gate: not started.** G1–G6 have not been tested, and **no physical-device test results exist** in the repository.
 - The gate must pass before Phase 5 (location reminders). It does **not** block Phases 1–4.
 - Platform: **iOS-first** (decision D20). The geofencing build route stays open until the gate approaches.
-- **Module 1 (authentication) plan approved 2026-11-27**, see `docs/module-1-authentication.md`. Not started.
+- **Module 1 (authentication) plan approved 2026-11-27**, see `docs/module-1-authentication.md`. **B1 (Argon2 dependency and configuration): implemented, independently reviewed, committed and pushed as `4c581cf` on `feature/module-1-backend-b1`.** Windows and Linux container verification passed; GitHub Actions not yet run. Production Argon2 parameters are provisional and unbenchmarked. Redaction requirements are a documented carryover. **B2 (database layer: `users`, `devices`, `user_tokens` migrations and schemas): implemented, accepted by the owner and committed on `feature/module-1-backend-b1` (not pushed).** Windows (48 tests) and Linux container (48 tests, fresh PostgreSQL 18.7 database) verification passed. The race-safety concurrency test is assigned to task C. Task C not started.
 
 **Phase 1 carry-over schedule (approved 2026-11-27; every item is Not verified until a recorded run proves it)**
 - I1 i18n setup: before the mobile login and register screens. OAS1 OpenAPI Spex, OAS2 generated TypeScript types, OAS3 drift check: Module 1 task C. SQ1 SQLite foundation: before Module 2 local persistence. CI-1 Credo: Module 1 task B. CI-2 Dialyzer: Module 1 task C. CI-3 `:concurrency` job: Module 1 task C. LD1 LiveDashboard verification (development only): Module 1 task C.
@@ -39,7 +39,7 @@ Agreed interpretation (2026-11-27): items assigned to later modules stay in the 
 
 **1. Phase 1 exit requirements** (all must be complete and verified before Phase 1 is marked complete)
 - **E1 Docker and fresh clone.** `docker-compose.yml` (Postgres, Phoenix dev), `.env.example`, seeds; `docker compose up` and `mix test` green on a fresh clone. *Status: Postgres service and `.env.example` exist; Phoenix is run natively (conflict C10); seeds and the fresh-clone check are not done.*
-- **E2 Authentication.** Email/password auth, per-device session tokens, password reset via the local mailbox, login rate limiting (`docs/module-1-authentication.md`, slices A and B). *Status: not started.*
+- **E2 Authentication.** Email/password auth, per-device session tokens, password reset via the local mailbox, login rate limiting (`docs/module-1-authentication.md`, slices A and B). *Status: in progress. B1 and B2 (database layer) done; task C onward not started.*
 - **E3 Supervision and contexts.** Contexts skeleton (Accounts, Devices) and the RateLimiter in the supervision tree, which E2 requires. *Status: not started.*
 - **E4 Mobile authentication.** Auth screens, secure token storage (expo-secure-store), mobile login. *Status: not started.*
 - **E5 i18n.** English catalogue and RTL-safe style rules, required before any mobile auth screen (decision in section 2 below). *Status: decision recorded; not installed.*
