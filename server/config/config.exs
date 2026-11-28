@@ -86,6 +86,14 @@ config :argon2_elixir,
   m_cost: 15,
   parallelism: 1
 
+# Rate limiting (module-1-authentication.md section 16.1): token buckets with
+# continuous refill. `capacity` tokens refill over `period_s` seconds.
+config :pingit_server, PingitServer.Infra.RateLimiter,
+  sweep_interval_ms: 60_000,
+  login_ip: [capacity: 20, period_s: 900],
+  login_email: [capacity: 10, period_s: 900],
+  register_ip: [capacity: 5, period_s: 3600]
+
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.
 import_config "#{config_env()}.exs"

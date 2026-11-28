@@ -31,6 +31,13 @@ config :argon2_elixir,
   m_cost: 3,
   parallelism: 1
 
+# High limits so ConnCase tests sharing 127.0.0.1 never trip the limiter.
+# Rate-limit tests override these with Application.put_env.
+config :pingit_server, PingitServer.Infra.RateLimiter,
+  login_ip: [capacity: 1_000_000, period_s: 900],
+  login_email: [capacity: 1_000_000, period_s: 900],
+  register_ip: [capacity: 1_000_000, period_s: 3600]
+
 # Print only warnings and errors during test
 config :logger, level: :warning
 

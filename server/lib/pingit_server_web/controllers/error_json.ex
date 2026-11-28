@@ -17,6 +17,8 @@ defmodule PingitServerWeb.ErrorJSON do
     "unauthorized" => "Authentication failed.",
     "not_found" => "The requested resource was not found.",
     "validation_failed" => "The request could not be processed.",
+    "rate_limited" => "Too many requests. Try again later.",
+    "service_unavailable" => "The service is temporarily unavailable.",
     "internal_error" => "An internal error occurred."
   }
 
@@ -33,6 +35,8 @@ defmodule PingitServerWeb.ErrorJSON do
       {401, _} -> "unauthorized"
       {404, _} -> "not_found"
       {422, _} -> "validation_failed"
+      {429, _} -> "rate_limited"
+      {503, _} -> "service_unavailable"
       {status, _} when status in 400..499 -> "bad_request"
       _ -> "internal_error"
     end

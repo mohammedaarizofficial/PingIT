@@ -14,6 +14,14 @@ defmodule PingitServerWeb.Router do
     plug :accepts, ["json"]
   end
 
+  pipeline :rate_limit_login do
+    plug PingitServerWeb.Plugs.RateLimit, :login
+  end
+
+  pipeline :rate_limit_register do
+    plug PingitServerWeb.Plugs.RateLimit, :register
+  end
+
   pipeline :authenticated do
     plug PingitServerWeb.Plugs.Authenticate
   end
@@ -35,9 +43,14 @@ defmodule PingitServerWeb.Router do
   end
 
   scope "/api/v1", PingitServerWeb do
-    pipe_through :api
+    pipe_through [:api, :rate_limit_register]
 
     post "/auth/register", AuthController, :register
+  end
+
+  scope "/api/v1", PingitServerWeb do
+    pipe_through [:api, :rate_limit_login]
+
     post "/auth/login", AuthController, :login
   end
 

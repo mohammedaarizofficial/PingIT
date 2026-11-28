@@ -12,6 +12,7 @@ defmodule PingitServer.Application do
       PingitServer.Repo,
       {DNSCluster, query: Application.get_env(:pingit_server, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: PingitServer.PubSub},
+      PingitServer.Infra.RateLimiter,
       # Start a worker by calling: PingitServer.Worker.start_link(arg)
       # {PingitServer.Worker, arg},
       # Start to serve requests, typically the last entry
