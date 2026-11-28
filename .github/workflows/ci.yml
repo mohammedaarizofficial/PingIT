@@ -75,6 +75,9 @@ jobs:
       - name: Compile with warnings as errors
         run: mix compile --warnings-as-errors
 
+      - name: Credo (static analysis)
+        run: mix credo
+
       - name: Run tests
         run: mix test --warnings-as-errors
 

@@ -1,12 +1,22 @@
 defmodule PingitServer.Accounts.User do
   @moduledoc """
-  Persistence schema for `users` (module-1-authentication.md section 10).
+  Persistence schema for `users` (module-1-authentication.md sections 6, 10 and 11).
 
-  Field and constraint mapping only. Password hashing, email format rules and
-  registration behaviour belong to the Accounts context (task C).
+  Untrusted input enters only through `registration_changeset/2`, which casts the
+  fields a client may supply. Server-owned fields (hashed password, reminder device,
+  settings, confirmation time) are written only through `server_changeset/2`, which
+  trusted context code calls.
   """
   use Ecto.Schema
   import Ecto.Changeset
+
+  alias PingitServer.Accounts.{Email, Input, Password, TimeZone}
+
+  # Locales accepted at registration. Only "en" is supported for now (owner decision).
+  @supported_locales ["en"]
+
+  # Display-name maximum in grapheme clusters (owner decision).
+  @max_display_name_graphemes 100
 
   @primary_key {:id, :binary_id, autogenerate: true}
   @foreign_key_type :binary_id
@@ -14,6 +24,7 @@ defmodule PingitServer.Accounts.User do
 
   schema "users" do
     field :email, :string
+    field :password, :string, virtual: true, redact: true
     field :hashed_password, :string, redact: true
     field :confirmed_at, :utc_datetime_usec
     field :display_name, :string
@@ -26,8 +37,28 @@ defmodule PingitServer.Accounts.User do
     timestamps()
   end
 
-  @doc false
-  def changeset(user, attrs) do
+  @doc """
+  Untrusted registration input. Casts only `email`, `password`, `display_name`,
+  `timezone` and `locale`. Any other key in the params is ignored.
+  """
+  def registration_changeset(user, attrs) do
+    user
+    |> cast(attrs, [:email, :password, :display_name, :timezone, :locale])
+    |> update_change(:email, &Email.normalize/1)
+    |> validate_required([:email, :password, :display_name, :timezone, :locale])
+    |> validate_email()
+    |> validate_password_length()
+    |> validate_display_name()
+    |> validate_length(:display_name, max: @max_display_name_graphemes)
+    |> validate_timezone()
+    |> validate_inclusion(:locale, @supported_locales)
+    |> unique_constraint(:email, name: :users_email_index)
+  end
+
+  @doc """
+  Trusted, server-side writes only. Never call this with request params.
+  """
+  def server_changeset(user, attrs) do
     user
     |> cast(attrs, [
       :email,
@@ -42,5 +73,43 @@ defmodule PingitServer.Accounts.User do
     |> validate_required([:email, :hashed_password, :display_name, :timezone])
     |> unique_constraint(:email, name: :users_email_index)
     |> foreign_key_constraint(:reminder_device_id)
+  end
+
+  defp validate_email(changeset) do
+    validate_change(changeset, :email, fn :email, email ->
+      if Email.valid?(email), do: [], else: [email: "is invalid"]
+    end)
+  end
+
+  defp validate_password_length(changeset) do
+    validate_change(changeset, :password, fn :password, password ->
+      case Password.check_length(password) do
+        :ok ->
+          []
+
+        {:error, :too_short} ->
+          [password: {"should be at least %{count} characters", count: Password.min_graphemes()}]
+
+        {:error, :too_long} ->
+          [password: {"should be at most %{count} bytes", count: Password.max_bytes()}]
+
+        {:error, :invalid_characters} ->
+          [password: "contains characters that are not allowed"]
+      end
+    end)
+  end
+
+  defp validate_display_name(changeset) do
+    validate_change(changeset, :display_name, fn :display_name, name ->
+      if Input.control_free?(name),
+        do: [],
+        else: [display_name: "contains characters that are not allowed"]
+    end)
+  end
+
+  defp validate_timezone(changeset) do
+    validate_change(changeset, :timezone, fn :timezone, zone ->
+      if TimeZone.valid?(zone), do: [], else: [timezone: "is not a valid time zone"]
+    end)
   end
 end

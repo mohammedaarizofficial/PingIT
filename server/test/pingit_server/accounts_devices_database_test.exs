@@ -26,7 +26,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
   end
 
   defp insert_user!(overrides \\ %{}) do
-    %User{} |> User.changeset(user_attrs(overrides)) |> Repo.insert!()
+    %User{} |> User.server_changeset(user_attrs(overrides)) |> Repo.insert!()
   end
 
   defp device_attrs(user, overrides \\ %{}) do
@@ -44,7 +44,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
   end
 
   defp insert_device!(user, overrides \\ %{}) do
-    %Device{} |> Device.changeset(device_attrs(user, overrides)) |> Repo.insert!()
+    %Device{} |> Device.server_changeset(device_attrs(user, overrides)) |> Repo.insert!()
   end
 
   defp future_expiry do
@@ -66,7 +66,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
   end
 
   defp insert_token!(user, overrides \\ %{}) do
-    %UserToken{} |> UserToken.changeset(token_attrs(user, overrides)) |> Repo.insert!()
+    %UserToken{} |> UserToken.server_changeset(token_attrs(user, overrides)) |> Repo.insert!()
   end
 
   # Runs fun inside a savepoint so a database error does not poison the sandbox
@@ -90,7 +90,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
 
     assert {:error, changeset} =
              %User{}
-             |> User.changeset(user_attrs(%{email: "mixed.case@EXAMPLE.com"}))
+             |> User.server_changeset(user_attrs(%{email: "mixed.case@EXAMPLE.com"}))
              |> Repo.insert()
 
     assert errors_on(changeset).email == ["has already been taken"]
@@ -157,7 +157,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
 
     assert {:error, changeset} =
              %Device{}
-             |> Device.changeset(device_attrs(user, %{platform: "windows"}))
+             |> Device.server_changeset(device_attrs(user, %{platform: "windows"}))
              |> Repo.insert()
 
     assert errors_on(changeset).platform == ["is invalid"]
@@ -179,7 +179,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
     user = insert_user!()
 
     attrs = device_attrs(user) |> Map.delete(:id)
-    assert {:error, changeset} = %Device{} |> Device.changeset(attrs) |> Repo.insert()
+    assert {:error, changeset} = %Device{} |> Device.server_changeset(attrs) |> Repo.insert()
     assert errors_on(changeset).id == ["can't be blank"]
   end
 
@@ -188,7 +188,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
     device = insert_device!(user)
 
     assert_raise Ecto.ConstraintError, fn ->
-      %Device{} |> Device.changeset(device_attrs(user, %{id: device.id})) |> Repo.insert()
+      %Device{} |> Device.server_changeset(device_attrs(user, %{id: device.id})) |> Repo.insert()
     end
   end
 
@@ -201,7 +201,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
 
     assert {:error, changeset} =
              %Device{}
-             |> Device.changeset(device_attrs(user, %{push_token: "token-abc"}))
+             |> Device.server_changeset(device_attrs(user, %{push_token: "token-abc"}))
              |> Repo.insert()
 
     assert errors_on(changeset).push_token == ["has already been taken"]
@@ -233,7 +233,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
 
     assert {:error, changeset} =
              %UserToken{}
-             |> UserToken.changeset(token_attrs(user, %{token_hash: hash}))
+             |> UserToken.server_changeset(token_attrs(user, %{token_hash: hash}))
              |> Repo.insert()
 
     assert errors_on(changeset).token_hash == ["has already been taken"]
@@ -245,7 +245,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
     for size <- [31, 33] do
       assert {:error, changeset} =
                %UserToken{}
-               |> UserToken.changeset(
+               |> UserToken.server_changeset(
                  token_attrs(user, %{token_hash: :crypto.strong_rand_bytes(size)})
                )
                |> Repo.insert()
@@ -279,7 +279,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
 
     assert {:error, changeset} =
              %UserToken{}
-             |> UserToken.changeset(token_attrs(user, %{context: "other"}))
+             |> UserToken.server_changeset(token_attrs(user, %{context: "other"}))
              |> Repo.insert()
 
     assert errors_on(changeset).context == ["is invalid"]
@@ -369,7 +369,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
     device = insert_device!(user)
 
     assert {:ok, %User{reminder_device_id: device_id}} =
-             user |> User.changeset(%{reminder_device_id: device.id}) |> Repo.update()
+             user |> User.server_changeset(%{reminder_device_id: device.id}) |> Repo.update()
 
     assert device_id == device.id
   end
@@ -378,7 +378,9 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
     user = insert_user!()
 
     assert {:error, changeset} =
-             user |> User.changeset(%{reminder_device_id: Ecto.UUID.generate()}) |> Repo.update()
+             user
+             |> User.server_changeset(%{reminder_device_id: Ecto.UUID.generate()})
+             |> Repo.update()
 
     assert errors_on(changeset).reminder_device_id == ["does not exist"]
   end
@@ -393,7 +395,7 @@ defmodule PingitServer.AccountsDevicesDatabaseTest do
       model: "iPhone"
     }
 
-    assert {:error, changeset} = %Device{} |> Device.changeset(attrs) |> Repo.insert()
+    assert {:error, changeset} = %Device{} |> Device.server_changeset(attrs) |> Repo.insert()
 
     assert errors_on(changeset).user_id == ["does not exist"]
   end

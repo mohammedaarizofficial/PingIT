@@ -29,8 +29,11 @@ defmodule PingitServer.Accounts.UserToken do
     timestamps(updated_at: false)
   end
 
-  @doc false
-  def changeset(token, attrs) do
+  @doc """
+  Trusted, server-side writes only. Tokens are issued by `PingitServer.Accounts`,
+  never from request params.
+  """
+  def server_changeset(token, attrs) do
     token
     |> cast(attrs, [
       :user_id,

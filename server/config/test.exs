@@ -5,7 +5,10 @@ import Config
 # environment (config/runtime.exs).
 config :pingit_server, PingitServer.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2
+  pool_size: System.schedulers_online() * 2,
+  # Same as dev: SQL query logs carry bound parameters (emails, password hashes),
+  # which Phoenix filter_parameters does not redact. Other logging is unchanged.
+  log: false
 
 # We don't run a server during test. If one is required,
 # you can enable the server option below.

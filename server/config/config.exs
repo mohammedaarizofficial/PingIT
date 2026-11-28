@@ -63,6 +63,9 @@ config :logger, :default_formatter,
   format: "$time $metadata[$level] $message\n",
   metadata: [:request_id]
 
+# IANA time zone database (approved dependency: tzdata). Used by Accounts.TimeZone.
+config :elixir, :time_zone_database, Tzdata.TimeZoneDatabase
+
 # Use Jason for JSON parsing in Phoenix
 config :phoenix, :json_library, Jason
 
