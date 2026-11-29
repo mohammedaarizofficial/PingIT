@@ -82,6 +82,7 @@ defmodule PingitServer.MixProject do
       {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:argon2_elixir, "~> 5.0"},
+      {:oban, "~> 2.24"},
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"},
       {:tzdata, "~> 1.2"},

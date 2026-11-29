@@ -1,6 +1,6 @@
 # Module 1 — Authentication: approved plan
 
-Follows `docs/module-template.md`. **Status: In progress. M1-B1 implemented, independently reviewed, committed and pushed as `4c581cf` (branch `feature/module-1-backend-b1`). M1-B2 (database layer) implemented, accepted by the owner, committed as `201dc64` and present on origin. M1-C0 (CI-1 Credo) and M1-C1 (contexts, tokens, sessions) committed as `93c9a64` and present on origin; M1-C2 (HTTP authentication endpoints) committed locally as `c45e6a6`, not pushed. M1-C4, M1-C5, M1-C6, M1-F and M1-D/E not started. See `docs/module-1-record.md`.** Decisions below were approved on 2026-11-27. This file records decisions and the implementation sequence. Nothing here is implemented, tested or verified yet.
+Follows `docs/module-template.md`. **Status: In progress. M1-B1 implemented, independently reviewed, committed and pushed as `4c581cf` (branch `feature/module-1-backend-b1`). M1-B2 (database layer) implemented, accepted by the owner, committed as `201dc64` and present on origin. M1-C0 (CI-1 Credo) and M1-C1 (contexts, tokens, sessions) committed as `93c9a64` and present on origin; M1-C2 (HTTP authentication endpoints) committed locally as `c45e6a6`, not pushed. M1-C4, M1-C5, M1-C6 and M1-D/E not started. M1-F: S0 documentation reconciled 2026-11-29 (sections 3, 5.5, 8, 11, 12, 16.1, 17 F and 20); M1-F implementation not started. See `docs/module-1-record.md`.** Decisions below were approved on 2026-11-27. This file records decisions and the implementation sequence. Nothing here is implemented, tested or verified yet.
 
 **Task labels.** This document uses canonical labels (M1-B1, M1-B2, M1-C0, M1-C1, M1-C2, M1-C4, M1-C5, M1-C6, M1-F, M1-D/E; carry-over CO1-CO5). Older text below that says "task B", "task C", "task D" and so on is legacy. The legacy-to-canonical mapping, with the approved task order, is in `docs/development-plan.md`, section "Canonical task labels and legacy mapping". Where a legacy label survives in this document, that mapping applies.
 
@@ -41,6 +41,12 @@ Users can register, log in and log out on a device. Every protected API call is 
 | D-M4 | Mobile routing | Expo Router, after the migration in section 9.4. |
 | D-M5 | Mobile request layer | One shared API request core. One centralized authentication provider. |
 | D-M6 | Connectivity | Network failures are distinguished from `401`. Tokens are retained when the server is temporarily unreachable. |
+| D-P2 | Background reset-email delivery (M1-F) | **Oban**, approved 2026-11-29 for asynchronous delivery. Not installed yet; the dependency, configuration and migration belong to M1-F S1. |
+| D-FK1 | Composite ownership foreign keys (M1-F) | Approved in principle 2026-11-29. Migration requires existing-data validation and separate implementation authorization (M1-F S6). Application-level ownership checks remain mandatory. |
+| D-P3 | Production email provider | **Deferred** (2026-11-29). No provider or credentials selected. Production reset delivery is unavailable; the production forgot route returns `503 service_unavailable` until a provider is approved and configured (D-P3 blocker). |
+| D-R3 | Reset token replacement (M1-F) | Approved 2026-11-29: a new reset request invalidates earlier unused reset tokens for the same account. |
+| D-RL1 | Forgot and reset rate limits (M1-F) | Approved 2026-11-29: forgot 5/hour per IP and 3/hour per normalized email, applied before account lookup; reset 20/15 minutes per IP only. See section 16.1. |
+| D-R4 | Reset token errors (M1-F) | Approved 2026-11-29: an invalid, expired, used or otherwise unusable reset token returns `422 validation_failed` with `details: {"token": ["is invalid or has expired"]}`. |
 
 ## 4. Scope and exclusions
 
@@ -82,11 +88,14 @@ Base path `/api/v1` (`API_SPEC.md` §1). Error envelope `{ "error": { "code", "m
 - `401 unauthorized`: missing, malformed, unknown, expired or revoked token; revoked device; deleted user; mismatched device header. One generic body.
 
 ### 5.5 Slice B routes (same conventions)
-- `POST /api/v1/auth/password/forgot` → always `202`, same body for existing and unknown emails.
-- `POST /api/v1/auth/password/reset` → `{ "token", "password" }` → `204`; revokes all session tokens for the user, in the same transaction.
-- `PATCH /api/v1/me` → `{ "display_name?", "timezone?", "locale?" }`. `settings` deferred.
-- `PUT /api/v1/me/reminder-device` → `{ "device_id" }`; the device must belong to the caller and not be revoked.
-- `GET /api/v1/devices`, `PUT /api/v1/devices/:id`, `DELETE /api/v1/devices/:id` (revoke, and revoke its tokens). Foreign ids return `404`.
+- `POST /api/v1/auth/password/forgot` → `{ "email" }` → `202 { "status": "accepted" }`, identical for known and unknown emails. `422 validation_failed` (malformed email), `429 rate_limited` with `Retry-After` (per IP and per normalized email, applied before account lookup), `503 service_unavailable` (limiter unavailable, or production delivery not configured, D-P3). Delivery is asynchronous (section 8).
+- `POST /api/v1/auth/password/reset` → `{ "token", "password" }` → `204 No Content`. Validation order: password policy first, then reset-token validity (C3). An unusable token returns `422 validation_failed` with `details: {"token": ["is invalid or has expired"]}`. Success revokes all session tokens for the user in the same transaction as the password update. `429 rate_limited` (per IP only, 20 per 15 minutes). `503 service_unavailable` when limiting is unavailable.
+- `PATCH /api/v1/me` → `{ "display_name?", "timezone?", "locale?" }` → `200 { "user": { … } }` (same six fields as `GET /me`). An empty body is a `200` no-op. Only these three fields are editable. `settings` is deferred (D-S3). `email`, `user_id`, `hashed_password`, `confirmed_at` and `reminder_device_id` are never accepted. `401` for missing or invalid authentication; `422 validation_failed` with field details. The profile changeset is separate from the registration changeset.
+- `PUT /api/v1/me/reminder-device` → `{ "device_id" }` → `200 { "user": { … } }`. The device must belong to the caller and not be revoked. A foreign, missing or revoked device returns the same generic `404 not_found`. Ownership is checked atomically with the update (section 10, item 4 and D-FK1). `401` without valid authentication; `422 validation_failed` for a malformed `device_id`.
+- `GET /api/v1/devices` → `200 { "devices": [ … ] }`. Active devices of the caller only. Fields: `id`, `platform`, `app_version`, `os_version`, `model`, `last_seen_at`. `401` without valid authentication.
+- `PUT /api/v1/devices/:id` → update-only, metadata fields only: `{ "app_version", "os_version", "model" }` → `200 { "device": { … } }`. It never accepts `push_token`, `capabilities`, `platform` or `user_id`. `last_seen_at` is server-managed. Foreign, missing or revoked ids → `404 not_found`. `422 validation_failed` for invalid fields. `401` without valid authentication. Device creation stays in the login claim flow.
+- `DELETE /api/v1/devices/:id` → `204 No Content`. Revokes the device (not a physical delete), revokes its session tokens, and clears `users.reminder_device_id` if it references the device, all in one transaction. Foreign, missing or revoked ids → `404 not_found`. `401` without valid authentication.
+- Device responses never expose `user_id`, `push_token` or internal authentication data.
 
 ### 5.6 Documentation changes required
 `API_SPEC.md` §2 is updated to these routes, the new register response and register body, and §3 gains the `/me` wrapper. See section 13.
@@ -134,11 +143,33 @@ They are **not cryptographic device binding**. There are no device keys, no hard
 
 ## 8. Password reset (slice B)
 
-- Forgot: `POST /api/v1/auth/password/forgot` always returns `202`. For an existing account, it creates a `reset_password` token. The token is 32 random bytes, stored as a hash, with `sent_to` set to the email, expiry one hour, and single use.
-- Delivery: Swoosh. Tests use the Swoosh test adapter. Development uses the local mailbox. No production email provider is integrated (deferred).
-- Reset: `POST /api/v1/auth/password/reset` with `{token, password}`. The token is consumed (single-use: `revoked_at` set) and all of the user's session tokens are revoked, in one transaction with the password update.
+- Forgot (approved 2026-11-29, Oban per D-P2): `POST /api/v1/auth/password/forgot` applies the forgot rate limits, then looks up the account, then **always enqueues the same Oban job type** and returns `202 { "status": "accepted" }`. Known and unknown accounts get identical responses and enqueue the same job type.
+  - Job arguments contain only `user_id`, or `nil` for an unknown account. Never put an email address, raw token, token hash or reset link in job arguments, because Oban persists them.
+  - A `nil` job performs no action.
+  - The worker generates a 32-byte random token, stores only its SHA-256 hash with `sent_to` (from the stored user email), sets a one-hour expiry, and revokes any earlier unused `reset_password` tokens for that user (D-R3). The raw token exists only in memory while the email is composed and sent.
+  - Oban retries may create a new token and invalidate the token from an earlier attempt. A user may receive several emails; only the most recent valid token works. Exactly-once delivery is not claimed. Retry counts and schedules are S1 decisions.
+  - Oban logs and telemetry must not expose job args, tokens, addresses or reset links. S1 verified that no default telemetry logger is attached and that the Oban and Ecto logging paths behave as recorded in `module-1-record.md` (M1-F S1). S1 does not enforce the payload rule: S3 must enforce it in code and tests.
+  - Retention (approved 2026-11-29): `Oban.Pruner` deletes `completed` jobs by `scheduled_at`, `cancelled` by `cancelled_at` and `discarded` by `discarded_at`, once older than 7 days. Other states are never deleted by age. Retention is not measured from completion time.
+  - Production: the forgot route returns `503 service_unavailable` while no production provider is configured (D-P3). The worker refuses to send through the Local adapter in production. A `202` is never returned when delivery is unavailable.
+- Delivery: Oban job (D-P2) using Swoosh. Tests use the Swoosh test adapter. Development uses the local mailbox. **Production email provider deferred (D-P3):** no provider, credentials or production adapter is selected. Production reset delivery is unavailable until a provider is approved and configured. The production forgot route returns `503` until then. Development and test adapters must not be used in production.
+- Reset: `POST /api/v1/auth/password/reset` with `{token, password}`. Validation order: password policy first, then token validity (C3). The reset in one transaction:
+  1. Consumes the token by a conditional update that requires `context = 'reset_password'`, `revoked_at IS NULL` and `expires_at > now`, and checks the affected row count (or uses a row lock). Two concurrent resets with the same token must not both succeed.
+  2. Updates the password using the existing Argon2id hashing and password policy.
+  3. Revokes every active `session` token of the user.
+  Success: `204 No Content`. Failure: `422 validation_failed` with `details: {"token": ["is invalid or has expired"]}`.
 - The raw reset token is **never logged**, and no reset token appears in application logs or telemetry.
 - Mobile delivery of the token: the default approach is manual entry of the token from the email, in the reset screen. Deep links are deferred until Expo Router is in place (see section 14, item 4).
+
+### 8.1 Reset-email delivery as implemented (M1-F S3, 2026-11-29)
+
+- The worker `PingitServer.Accounts.PasswordResetWorker` generates the token and sends one plain-text email to the address stored for the user. Job arguments are `user_id` or `nil` only.
+- Serialization per user: Oban uniqueness (incomplete states, no period limit) plus a session advisory lock held from token creation through send. Lock contention snoozes for 20 seconds without creating a token.
+- Every failed attempt revokes the token it created. The final attempt revokes before returning.
+- The provider send is bounded at 30 seconds by the worker itself (Swoosh enforces no timeout). A timeout is a retryable failure, and its token is revoked. The two-minute worker timeout is separate.
+- Only a failed adapter-configuration check is a permanent adapter error. Other `ArgumentError`s are retryable.
+- Production remains fail-closed while no provider is configured (`PingitServer.Mailer.configured?/0`). The application boots without a provider and fails to boot only when a provider is selected but misconfigured.
+- Residual risks, accepted by the owner: at-least-once delivery; a lost database session during an in-flight send can let a newer token be issued while an older email is still being sent; a crash on the final attempt can leave one unused token valid until its one-hour expiry.
+- The email contains no reset URL. Manual token entry is unchanged.
 
 ## 9. Mobile architecture
 
@@ -201,11 +232,11 @@ Migrations are listed here and written in M1-B2 (legacy: task B2). No migration 
 ## 11. Security and privacy requirements
 - Argon2id with explicit production parameters; reduced parameters only in test config (section 6).
 - Password: 12 characters minimum, 1024 bytes maximum, no composition rules, never logged, never returned.
-- Generic login errors. Generic registration responses. Forgot always `202`. No account enumeration by status, body or obvious timing difference.
+- Generic login errors. Generic registration responses. Forgot always `202` (except the production `503 service_unavailable` while no provider is configured, D-P3, which does not depend on the account). No account enumeration by status, body or obvious timing difference.
 - Email uniqueness: case-insensitive via `citext`, race-safe via unique index.
 - Tokens: 32 random bytes, hashed at rest, never in URLs, logs, telemetry, error messages or console output. Reset tokens too.
 - Authorization: contexts receive the authenticated scope, never `user_id` from params. Foreign resources return `404`.
-- Rate limits: login per IP and per normalized email; register per IP; forgot and reset per IP and per email. Email keys are hashed in the limiter.
+- Rate limits: login per IP and per normalized email; register per IP; forgot per IP (5 per hour) and per normalized email (3 per hour), applied before account lookup; reset per IP only (20 per 15 minutes), because the reset request contains no email address. Thresholds approved 2026-11-29 (section 16.1). Targeted exhaustion of an email bucket by a third party is an accepted trade-off. Email keys are hashed in the limiter.
 - Redaction: `password`, `token`, `email` and the ARCHITECTURE §11 list in logs, `filter_parameters` and any telemetry.
 - Logout and reset revoke on the server; local credentials are removed even when the server call fails.
 - Mobile: tokens only in SecureStore; no console logging of auth requests or responses.
@@ -218,7 +249,9 @@ Migrations are listed here and written in M1-B2 (legacy: task B2). No migration 
 - Rate limit exceeded: `429` with `Retry-After`. A limiter crash resets the table (documented trade-off, ARCHITECTURE §5.2).
 - Server unreachable on app start with a stored token: keep the token, show retry; do not sign out.
 - Logout while offline: local credential removed; the server session remains valid until revoked or expired. Reported as a known limitation.
-- Reset token reused, expired or unknown: `422 validation_failed` or `401`, generic, no detail about whether the account exists.
+- Reset token reused, expired, unknown or otherwise unusable: `422 validation_failed` with `details: {"token": ["is invalid or has expired"]}` (D-R4). It never reveals whether the token existed or whether an account exists. The `401` option is withdrawn so the response does not collide with bearer-authentication semantics.
+- Forgot while production delivery is unavailable: `503 service_unavailable`, generic, with no `Retry-After`. Never `202` when delivery is unavailable (D-P3, D-P1 production blocker).
+- Device-management routes return `404` for foreign, missing and revoked devices. The login claim flow keeps its documented `422` for a device owned by another user (C4).
 
 ## 13. Documentation updates applied with this decision
 
@@ -239,7 +272,7 @@ Migrations are listed here and written in M1-B2 (legacy: task B2). No migration 
 4. **Deep links:** deferred until Expo Router is in place. Not required for slice B.
 5. **Device-binding strength:** logical only (D-T2). Stronger binding would need a separate decision.
 6. **i18n library: resolved 2026-11-27.** i18next, react-i18next, expo-localization and intl-pluralrules (ARCHITECTURE D27). English first; per-locale resource files; logical start/end styles for future RTL.
-7. **New dependency approvals at install time:** `expo-secure-store`, `expo-crypto`, `expo-router` and peers, `argon2_elixir`, plus the Phase 1 carry-over tools in section 16.
+7. **New dependency approvals at install time:** `expo-secure-store`, `expo-crypto`, `expo-router` and peers, `argon2_elixir`, plus the Phase 1 carry-over tools in section 16. Backend: `oban` (approved 2026-11-29 for M1-F S1; not installed yet). Production email provider: deferred (D-P3).
 
 ## 15. Testing plan
 
@@ -311,7 +344,8 @@ These are the approved **development defaults**. They are configurable policy va
 - Email throttling is temporary. There is no permanent account lockout.
 - Email keys are hashed before they are stored in limiter state.
 - A rate-limited response is HTTP 429 with a `Retry-After` header and error code `rate_limited`.
-- Forgot and reset limiting (section 11) belongs to M1-F. No threshold for it is defined here.
+- **Forgot and reset limits (M1-F, approved 2026-11-29):** forgot 5 per hour per client IP; forgot 3 per hour per normalized email (keyed by HMAC, applied before account lookup); reset 20 per 15 minutes per client IP only. These are approved policy values, applied with the same `429 rate_limited` and `Retry-After` contract. Limiter unavailability keeps the fail-closed `503 service_unavailable`.
+- Forgot and reset limits are not a reset-token brute-force control on their own. Reset tokens carry 256 bits of entropy, so the per-IP limit is an abuse control.
 - Module 4 reuses the M1-C4 limiter for AI limits.
 - Until M1-C4 is implemented and verified, the M1-C2 endpoints must not be treated as safe for public exposure.
 
@@ -331,7 +365,17 @@ The lettered steps below are the original (legacy) sequence. Canonical mapping: 
 
 **E (M1-E). Mobile registration and login screens.** I1 (i18n) must be complete first. Register screen with the neutral success message, login screen, account screen with logout. Device run of login, restart and logout.
 
-**F (M1-F). Password reset (slice B).** Backend: reset token context, Swoosh mailer, forgot and reset endpoints, revoke-all, `PATCH /me`, reminder device, devices endpoints with BOLA tests. Mobile: reset screen with manual token entry.
+**F (M1-F). Password reset and account management (slice B).** Approved S0 reconciliation (2026-11-29). Revised sequence:
+- **S0:** documentation reconciliation (this step; no code).
+- **S1:** Oban foundation: dependency, configuration, `Oban.Migration`, supervision, `testing: :manual`, privacy tests for logs and telemetry. Production worker refuses to send through the Local adapter. Pruning is decided (approved 2026-11-29): `Oban.Pruner`, 7 days, `completed` by `scheduled_at`, `cancelled` by `cancelled_at`, `discarded` by `discarded_at`; other states are never deleted by age. Retry counts remain an S3 decision.
+- **S2:** reset context: token generation and hashing, conditional single-use consumption, password update and session revocation in one transaction, earlier-token invalidation. Concurrency tests outside the sandbox.
+- **S3:** reset email worker and composition with development and test adapters. Raw token in memory only. Retry and log-redaction tests.
+- **S4:** forgot and reset routes, rate-limit kinds, error contracts, OpenAPI schemas and regeneration. Production forgot returns `503` until D-P3 is resolved.
+- **S5:** `PATCH /api/v1/me` with a restricted profile changeset and regression tests.
+- **S6:** composite-FK migration after existing-data validation and separate authorization. PostgreSQL cross-user rejection tests.
+- **S7:** reminder-device and device-management endpoints with atomic ownership checks, device listing, update-only device semantics, transactional revocation with reminder clearing, and BOLA tests.
+
+Mobile: reset screen with manual token entry, in M1-D/E.
 
 **G (Module 1 completion review). Integrated testing, security review and physical-device verification.** Full backend suite (including concurrency), full mobile suite, `code-reviewer` pass over the authentication checklist, device matrix (section 15), and the module record with real results.
 
@@ -362,6 +406,9 @@ Each step records real results. No step is marked complete without them.
 - **Resolved (2026-11-28):** the Argon2id native build check (section 6) passed on Windows and Linux. The Linux CI run is still outstanding.
 - **Blocking for mobile screens:** I1 (i18n library named and catalogue in place).
 - **Blocking for mobile API calls:** the contract in section 5 (documented in `API_SPEC.md`).
+- **M1-F S1 dependency:** `oban` is approved (2026-11-29) and not installed. Its migration (`Oban.Migration`) is created in S1.
+- **Production blocker (D-P3):** no production email provider. Production reset delivery and the production forgot route (`503`) are blocked until a provider is approved and configured. No provider or credentials are selected by this document.
+- **M1-F S6 blocker:** the composite-FK migration requires existing-data validation and separate implementation authorization.
 - **Device tests** need the backend on the LAN (`PHX_BIND_IP`) and the firewall rule `PingIT Phoenix Dev 4000` (Private profile, local subnet).
 
 ## 21. Implementation and review agents
@@ -374,7 +421,7 @@ Each step records real results. No step is marked complete without them.
 Recorded per step in `docs/module-1-record.md`. B1: Windows `mix test --warnings-as-errors` 22 passed; Linux container 22 passed. B2: Windows `mix test --warnings-as-errors` 48 passed; Linux container 48 passed on a fresh PostgreSQL 18.7 database. GitHub Actions not run. No test results for M1-C0, M1-C1 or M1-C2 are recorded in `docs/module-1-record.md` or this document.
 
 ## 23. Completion status
-**In progress.** Decisions approved 2026-11-27. Task M1-B1 (Argon2 dependency and configuration) implemented 2026-11-28, independently reviewed, committed and pushed as `4c581cf`. M1-B2 (database layer) implemented, accepted by the owner and committed as `201dc64`. M1-C0 and M1-C1 committed as `93c9a64`; M1-C2 committed locally as `c45e6a6`. M1-C4, M1-C5, M1-C6, M1-F and M1-D/E not started. Redaction requirements (section 11) are a documented carryover.
+**In progress.** Decisions approved 2026-11-27. Task M1-B1 (Argon2 dependency and configuration) implemented 2026-11-28, independently reviewed, committed and pushed as `4c581cf`. M1-B2 (database layer) implemented, accepted by the owner and committed as `201dc64`. M1-C0 and M1-C1 committed as `93c9a64`; M1-C2 committed locally as `c45e6a6`. M1-C4, M1-C5 and M1-C6 not started. M1-F: S0 documentation reconciled 2026-11-29; implementation not started (S1–S7). M1-D/E not started. Redaction requirements (section 11) are a documented carryover.
 
 ## 24. Handover notes
 - Module 1 plan is approved. M1-B1, M1-B2, M1-C0, M1-C1 and M1-C2 are committed (M1-C2 locally only); M1-C4 onward is not implemented. Verification recorded so far (M1-B1, M1-B2) is in `docs/module-1-record.md`.

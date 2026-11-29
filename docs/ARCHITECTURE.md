@@ -29,6 +29,9 @@ No application code existed when this revision was written (a Phoenix skeleton n
 | D25 | Registration is generic: the same `202` response for new and duplicate emails; no email verification in the first slice; login errors are generic. | Decided 2026-11-27 |
 | D26 | Device association on tokens is **logical session management**, not cryptographic device binding. | Decided 2026-11-27 |
 | D27 | Mobile i18n: **i18next**, **react-i18next**, **expo-localization** (device locale), **intl-pluralrules** (plural rules). English resources first; per-locale resource files so languages can be added; logical start/end styles so RTL can be enabled later. Not installed yet. | Decided 2026-11-27 |
+| D28 | M1-F background jobs: **Oban** for asynchronous reset-email delivery. Approved 2026-11-29; not installed. Dependency, configuration and migration belong to M1-F S1. Job arguments carry only `user_id` (`nil` for unknown accounts); raw reset tokens are never persisted in job args, logs or telemetry. | Approved 2026-11-29 |
+| D29 | Production email provider **deferred** (2026-11-29). No provider or credentials selected. Production reset delivery is unavailable; the production forgot route returns `503 service_unavailable` until a provider is approved and configured. Development and test adapters must not be used in production. | Deferred |
+| D30 | M1-F composite ownership FKs: `devices(user_id, id)` unique index; composite FKs from `users` and `user_tokens` to `devices`. Approved in principle 2026-11-29; migration requires existing-data validation and separate authorization (M1-F S6). Application-level checks remain mandatory. | Approved in principle |
 | D14 | **Docker Compose locally**; hosting deferred. | Revised |
 | D15 | A real-device iOS geofencing PoC is a **mandatory gate immediately before location reminders** (DEVELOPMENT_ROADMAP, Location Feasibility Gate); no location-reminder implementation begins until it passes. Simpler Expo implementation first; **no custom native module** unless device testing documents the need and it's approved. | Revised |
 | D16 | **Async-first AI**: interpretation runs in Oban; result delivered over Channels. Sync endpoint kept for latency comparison. | New |
@@ -43,12 +46,12 @@ No application code existed when this revision was written (a Phoenix skeleton n
 
 | Layer | Choice |
 |---|---|
-| Backend | Elixir, Phoenix, Ecto, Oban, Phoenix Channels + Presence, Req, open_api_spex, argon2_elixir (Argon2id, D22), Swoosh (local mailbox in dev), Phoenix LiveDashboard |
+| Backend | Elixir, Phoenix, Ecto, Oban, Phoenix Channels + Presence, Req, open_api_spex, argon2_elixir (Argon2id, D22), Swoosh (local mailbox in dev; production provider deferred, D29), Oban (M1-F reset-email delivery, D28; not yet installed), Phoenix LiveDashboard |
 | Database | PostgreSQL (Docker Compose) |
 | AI | Gemini API via Req behind `Interpretation.Provider`; Fake provider with failure injection |
 | Places | `Places.Provider`: `Fixture` (default), `Google` (optional) |
 | Mobile | React Native, Expo, TypeScript, Expo Router (D23), expo-location, expo-task-manager, expo-notifications, expo-sqlite, expo-secure-store, expo-crypto (random UUIDv4 device ids), i18next + react-i18next + expo-localization + intl-pluralrules (D27) |
-| Auth (backend) | `argon2_elixir` (Argon2id, D22); hand-written Accounts and Devices contexts (D21) |
+| Auth (backend) | `argon2_elixir` (Argon2id, D22); hand-written Accounts and Devices contexts (D21); reset-email delivery via Oban (D28) |
 | Testing | ExUnit, StreamData (property tests), Phoenix.ChannelTest, Oban.Testing, Req.Test stubs, Jest, React Native Testing Library (D24), k6 (load) |
 | Tooling | Docker Compose, GitHub Actions, Credo, Dialyzer, ESLint, tsc |
 | Optional | Sentry (with redaction), Oban Web **[V: licence/availability for the chosen version]** |
@@ -353,7 +356,7 @@ Concurrency is per node. Provider quotas are enforced by the RateLimiter, which 
 
 ## 11. Security
 
-- **Auth:** email + password hashed with **Argon2id** (D22); no email verification in the first slice (D25); password reset via Swoosh local mailbox (test adapter in tests). Login returns an **opaque session token per device** (random 32 bytes, stored as SHA-256 hash, 60-day sliding expiry renewed at most once per 24 hours, revocable). The device association is logical session management, not cryptographic device binding (D26). Socket connect uses the same token.
+- **Auth:** email + password hashed with **Argon2id** (D22); no email verification in the first slice (D25); password reset is delivered by an Oban background job (D28) through Swoosh: test adapter in tests, local mailbox in development. Job arguments carry only `user_id`; raw tokens are never persisted, logged or sent in telemetry. **Production delivery is deferred (D29):** no provider is selected, and the production forgot route returns `503 service_unavailable` until one is approved and configured. Login returns an **opaque session token per device** (random 32 bytes, stored as SHA-256 hash, 60-day sliding expiry renewed at most once per 24 hours, revocable). The device association is logical session management, not cryptographic device binding (D26). Socket connect uses the same token.
 - **Login protection:** RateLimiter on login and reset by IP + email.
 - **Authorisation:** policy functions per context (pure, unit-tested): owner, household role, membership.
 - **Keys:** Gemini/Places keys only in server env (`.env` excluded from git; `.env.example` provided).

@@ -1,10 +1,14 @@
 defmodule PingitServerWeb.AuthController do
   @moduledoc """
-  Register, login and logout (module-1-authentication.md section 5).
+  Register, login, logout and password recovery (module-1-authentication.md section 5 and
+  M1-F S4).
   """
   use PingitServerWeb, :controller
 
-  alias PingitServer.{Accounts, Devices}
+  alias PingitServer.Accounts
+  alias PingitServer.Accounts.{Email, PasswordResetWorker}
+  alias PingitServer.Devices
+  alias PingitServerWeb.Plugs.RateLimit
 
   action_fallback PingitServerWeb.FallbackController
 
@@ -32,6 +36,61 @@ defmodule PingitServerWeb.AuthController do
     with {:ok, :revoked} <- Accounts.revoke_session(conn.assigns.bearer_token) do
       send_resp(conn, :no_content, "")
     end
+  end
+
+  # Forgot password (M1-F S4). The order is fixed:
+  #   1. validate the email (shape, normalization, format), so malformed requests return 422
+  #      before any bucket is consumed or any lookup happens;
+  #   2. apply the forgot IP and per-email limits (429 or 503 when the limiter is unavailable);
+  #   3. return 503 when no mail provider is configured, before any lookup or enqueue;
+  #   4. look up the account; an unknown account uses the nil-user job;
+  #   5. enqueue through the worker (coalescing is success);
+  #   6. respond 202 with the same body for every account.
+  def forgot(conn, params) do
+    with {:ok, email} <- forgot_email(params),
+         {:ok, conn} <- RateLimit.consume(conn, :forgot, email),
+         :ok <- mailer_ready(),
+         {:ok, _outcome} <- PasswordResetWorker.enqueue(Accounts.find_user_id_by_email(email)) do
+      conn
+      |> put_status(:accepted)
+      |> json(%{status: "accepted"})
+    else
+      {:halted, conn} -> conn
+      other -> other
+    end
+  end
+
+  # Reset password (M1-F S4). The IP limit is applied by the router pipeline. Only the token and
+  # password keys are read; any other key, including a user identifier, is ignored. The S2
+  # Accounts API performs every check and change, including the password-first order.
+  def reset(conn, params) do
+    with {:ok, _user} <-
+           Accounts.reset_password(Map.get(params, "token"), Map.get(params, "password")) do
+      send_resp(conn, :no_content, "")
+    end
+  end
+
+  defp forgot_email(%{"email" => email}) when is_binary(email) do
+    normalized = Email.normalize(email)
+
+    if Email.valid?(normalized),
+      do: {:ok, normalized},
+      else: invalid_email("is invalid")
+  end
+
+  defp forgot_email(%{"email" => _not_a_string}), do: invalid_email("is invalid")
+  defp forgot_email(_params), do: invalid_email("is required")
+
+  defp invalid_email(message) do
+    changeset =
+      Ecto.Changeset.change({%{}, %{}})
+      |> Ecto.Changeset.add_error(:email, message)
+
+    {:error, changeset}
+  end
+
+  defp mailer_ready do
+    if PingitServer.Mailer.configured?(), do: :ok, else: {:error, :mailer_unavailable}
   end
 
   defp login_params(%{"email" => email, "password" => password, "device" => device})

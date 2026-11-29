@@ -152,6 +152,38 @@
         "title": "ErrorEnvelope",
         "type": "object"
       },
+      "ForgotAccepted": {
+        "properties": {
+          "status": {
+            "enum": [
+              "accepted"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "title": "ForgotAccepted",
+        "type": "object"
+      },
+      "ForgotPasswordRequest": {
+        "description": "Unknown keys are ignored.",
+        "example": {
+          "email": "user@example.com"
+        },
+        "properties": {
+          "email": {
+            "description": "Trimmed and lowercased by the server. Must look like an address (conservative format check). The response does not depend on whether an account exists.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email"
+        ],
+        "title": "ForgotPasswordRequest",
+        "type": "object"
+      },
       "Health": {
         "properties": {
           "service": {
@@ -275,6 +307,30 @@
           "timezone"
         ],
         "title": "RegisterRequest",
+        "type": "object"
+      },
+      "ResetPasswordRequest": {
+        "description": "Unknown keys, including any user identifier, are ignored.",
+        "example": {
+          "password": "example-password-not-real",
+          "token": "example-token-not-real"
+        },
+        "properties": {
+          "password": {
+            "description": "At least 12 grapheme clusters. The server enforces a maximum of 1024 UTF-8 bytes (a byte limit, not a character limit, so it is not expressed as maxLength). NUL is rejected. Checked before the token.",
+            "format": "password",
+            "type": "string"
+          },
+          "token": {
+            "description": "The single-use token from the reset email, entered manually. URL-safe Base64 without padding (43 characters).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "token",
+          "password"
+        ],
+        "title": "ResetPasswordRequest",
         "type": "object"
       },
       "Session": {
@@ -432,6 +488,106 @@
         },
         "security": [],
         "summary": "Sign in and create a session for a device",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password/forgot": {
+      "post": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Public. Returns the same 202 body for a known and an unknown email, so the response does not reveal whether an account exists. Delivery is asynchronous: a reset email is queued and sent in the background, and only the most recent unused token works. Validation runs first (422 for a missing, non-string or malformed email). Then the rate limits apply: 5 requests per hour per client IP and 3 per hour per normalised email. Returns 503 when no mail provider is configured, and 503 when the request cannot be queued.",
+        "operationId": "forgotPassword",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForgotPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForgotAccepted"
+                }
+              }
+            },
+            "description": "Request accepted."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed. The email is missing, not a string, or malformed; `error.details` is keyed by `email`."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [],
+        "summary": "Request a password-reset email",
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/v1/auth/password/reset": {
+      "post": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Public. Consumes the single-use token from the reset email, sets the new password, revokes every session of the account and every other unused reset token. The password policy is checked before the token. Any unusable token (invalid, expired, already used or revoked) returns the same 422 with a generic message. Rate limit: 20 requests per 15 minutes per client IP. Unknown keys, including any user identifier, are ignored.",
+        "operationId": "resetPassword",
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Password changed. No response body."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed. An unusable token is reported under `token` as \"is invalid or has expired\". A password that fails the policy is reported under `password`."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "security": [],
+        "summary": "Set a new password with a reset token",
         "tags": [
           "auth"
         ]

@@ -26,6 +26,10 @@ config :swoosh, api_client: Swoosh.ApiClient.Req
 # Disable Swoosh Local Memory Storage
 config :swoosh, local: false
 
+# Production mailer: fail-closed. No production email provider is approved (M1-F decision
+# D3). This adapter never delivers and never falls back to Swoosh.Adapters.Local.
+config :pingit_server, PingitServer.Mailer, adapter: PingitServer.Mailer.Unavailable
+
 # Do not print debug messages in production
 config :logger, level: :info
 

@@ -30,14 +30,32 @@ config :phoenix_live_view,
   # the attribute set on all root tags. Used for Phoenix.LiveView.ColocatedCSS.
   root_tag_attribute: "phx-r"
 
-# Configure the mailer
+# Mailer adapters are set per environment, never here:
+#   dev:  Swoosh.Adapters.Local (config/dev.exs), visible at /dev/mailbox
+#   test: Swoosh.Adapters.Test (config/test.exs)
+#   prod: PingitServer.Mailer.Unavailable, fail-closed (config/prod.exs); no
+#         production email provider is approved (M1-F decision D3).
+# Nothing in this file selects the Local adapter for production.
+
+# Background jobs (Oban, M1-F S1). No queues or plugin workers are configured yet; the
+# slices that need them add their own.
 #
-# By default it uses the "Local" adapter which stores the emails
-# locally. You can see the emails in your browser, at "/dev/mailbox".
+# Oban.Pruner deletes only completed, cancelled and discarded jobs, once they are older
+# than max_age: completed jobs by scheduled_at, cancelled jobs by cancelled_at, and
+# discarded jobs by discarded_at. Jobs in other states are never deleted by it. This is
+# not a completion-time guarantee; see docs/module-1-record.md (M1-F S1). Job rows persist
+# their arguments, which must hold user IDs only (module-1-authentication.md section 8).
 #
-# For production it's recommended to configure a different adapter
-# at the `config/runtime.exs`.
-config :pingit_server, PingitServer.Mailer, adapter: Swoosh.Adapters.Local
+# M1-F S3: the :password_reset queue sends reset emails, two at a time. Lifeline rescues
+# jobs left in `executing` after a crash. rescue_after is 10 minutes, far longer than the
+# 2-minute worker timeout, so a live execution is not rescued (module-1-record.md, M1-F S3).
+config :pingit_server, Oban,
+  repo: PingitServer.Repo,
+  queues: [password_reset: 2],
+  plugins: [
+    {Oban.Pruner, max_age: 7 * 24 * 60 * 60},
+    {Oban.Lifeline, rescue_after: {10, :minutes}}
+  ]
 
 # Configure esbuild (the version is required)
 config :esbuild,
@@ -95,7 +113,11 @@ config :pingit_server, PingitServer.Infra.RateLimiter,
   sweep_interval_ms: 60_000,
   login_ip: [capacity: 20, period_s: 900],
   login_email: [capacity: 10, period_s: 900],
-  register_ip: [capacity: 5, period_s: 3600]
+  register_ip: [capacity: 5, period_s: 3600],
+  # Password reset (M1-F S4, approved): forgot per IP and per normalized email, reset per IP.
+  forgot_ip: [capacity: 5, period_s: 3600],
+  forgot_email: [capacity: 3, period_s: 3600],
+  reset_ip: [capacity: 20, period_s: 900]
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

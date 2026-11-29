@@ -60,7 +60,7 @@ Recorded to remove ambiguity between Module 1 tasks and Phase 1 carry-over tasks
 | M1-C4 | Rate limiting (RateLimiter in the supervision tree, plugs, 429 handling) | Not started |
 | M1-C5 | OpenAPI (OAS1), generated TypeScript types (OAS2), drift checks (OAS3) | Not started |
 | M1-C6 | CI-2 Dialyzer, CI-3 `:concurrency` CI job, LD1 LiveDashboard verification | Not started |
-| M1-F | Remaining auth slice: password reset, device and profile endpoints (legacy slice B) | Not started |
+| M1-F | Remaining auth slice: password reset, device and profile endpoints (legacy slice B) | S0 documentation reconciled 2026-11-29; implementation not started (S1–S7) |
 | M1-D / M1-E | Mobile (SecureStore, request core, auth state / registration and login screens) | Not started |
 | CO1 | SQLite foundation (legacy roadmap C1, SQ1) | Not started |
 | CO2 | Fake AI adapters and BreakerSupervisor (the only meaning of CO2) | Not started |
@@ -82,7 +82,7 @@ Recorded to remove ambiguity between Module 1 tasks and Phase 1 carry-over tasks
 | Task C: OAS1, OAS2, OAS3 (E6) | M1-C5 |
 | Task C: CI-2 Dialyzer, CI-3 `:concurrency` job, LD1 (E8, E9) | M1-C6 |
 | Task C: concurrency tests (race-safe duplicate email, one live session per device) | Tests written in M1-C1 (per commit `93c9a64`; no run result recorded in this plan). The CI job for them is M1-C6 |
-| Task C: ownership checks on `reminder_device_id` and device ids (record finding M3) | Open; the endpoints that need them are in M1-C2 (login device ownership) and M1-F (reminder device, devices) |
+| Task C: ownership checks on `reminder_device_id` and device ids (record finding M3) | Login device ownership: M1-C2 (not changed). Reminder device and device endpoints: approved in principle 2026-11-29 (composite FKs, `module-1-authentication.md` D-FK1). Migration in M1-F S6; application checks in M1-F S7. Not closed. |
 | Task C: "Slice A tests" | Split by owner task: M1-C1, M1-C2, M1-C4 |
 | Task D / Task E (mobile) | M1-D / M1-E |
 | Task F (password reset, devices, `/me` updates) | M1-F |
@@ -94,6 +94,8 @@ Recorded to remove ambiguity between Module 1 tasks and Phase 1 carry-over tasks
 **Approved Module 1 task order:** M1-C2 (committed locally, not pushed) -> M1-C4 -> M1-C5 -> M1-C6 -> M1-F -> M1-D/E -> Module 1 completion review -> Module 2. M1-C5 is not blocked by M1-C4 in code; the approved sequence places it after M1-C4.
 
 **M1-F must be complete before Module 2 begins.** CO1 is a prerequisite for the Module 2 mobile local-database work. Module 4 depends on CO2 and reuses the M1-C4 limiter.
+
+**M1-F S0 (documentation reconciliation, 2026-11-29).** Approved: Oban for asynchronous reset-email delivery (not installed; S1); composite ownership FKs in principle (migration S6, separate authorization); production email provider deferred (production forgot route returns `503` until approved); reset tokens replaced by a new request; forgot limits 5/hour per IP and 3/hour per normalized email, before lookup; reset 20/15 minutes per IP; reset errors `422 validation_failed` with `{"token": ["is invalid or has expired"]}`. Revised sequence: S1 Oban foundation; S2 reset context; S3 reset email worker; S4 forgot/reset routes, rate limits and OpenAPI regeneration; S5 `PATCH /api/v1/me`; S6 composite-FK migration; S7 reminder device and device management (atomic checks, BOLA tests). Mobile reset screen remains in M1-D/E.
 
 **Exposure rule:** the M1-C2 endpoints must not be treated as safe for public exposure until M1-C4 is implemented and verified. The approved M1-C4 development defaults are in `docs/module-1-authentication.md` section 16.1.
 
@@ -163,7 +165,7 @@ Registration and login (email + password, min 12 chars); opaque per-device sessi
 Auth screens, secure token storage (expo-secure-store), API client with auth headers (`Authorization`, `X-Device-Id`), logout, handling `401`/`force_logout`, no tokens in logs.
 
 ### 4. Backend responsibilities
-`accounts` and `devices` contexts, password hashing (Argon2id via `argon2_elixir`, approved 2026-11-27; native build check is a prerequisite), token issue/verify/revoke, auth plug, rate limiting on login/reset (ETS limiter; login and register limiting is M1-C4, forgot/reset limiting is M1-F), non-enumerating forgot-password, redaction of `password`/`token` in logs.
+`accounts` and `devices` contexts, password hashing (Argon2id via `argon2_elixir`, approved 2026-11-27; native build check is a prerequisite), token issue/verify/revoke, auth plug, rate limiting on login/reset (ETS limiter; login and register limiting is M1-C4, forgot/reset limiting is M1-F; thresholds approved 2026-11-29, `module-1-authentication.md` section 16.1), non-enumerating forgot-password, redaction of `password`/`token` in logs.
 
 ### 5. API/database dependencies
 `API_SPEC.md` sections 2-3. Tables: `users`, `user_tokens`, `devices`. Mailer (Swoosh dev mailbox).

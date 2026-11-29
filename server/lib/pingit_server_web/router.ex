@@ -22,6 +22,10 @@ defmodule PingitServerWeb.Router do
     plug PingitServerWeb.Plugs.RateLimit, :register
   end
 
+  pipeline :rate_limit_reset do
+    plug PingitServerWeb.Plugs.RateLimit, :reset
+  end
+
   pipeline :authenticated do
     plug PingitServerWeb.Plugs.Authenticate
   end
@@ -52,6 +56,20 @@ defmodule PingitServerWeb.Router do
     pipe_through [:api, :rate_limit_login]
 
     post "/auth/login", AuthController, :login
+  end
+
+  # Public password recovery (M1-F S4). Forgot applies its rate limits in the controller, after
+  # the email has been validated. Reset applies its IP limit here.
+  scope "/api/v1", PingitServerWeb do
+    pipe_through [:api]
+
+    post "/auth/password/forgot", AuthController, :forgot
+  end
+
+  scope "/api/v1", PingitServerWeb do
+    pipe_through [:api, :rate_limit_reset]
+
+    post "/auth/password/reset", AuthController, :reset
   end
 
   scope "/api/v1", PingitServerWeb do

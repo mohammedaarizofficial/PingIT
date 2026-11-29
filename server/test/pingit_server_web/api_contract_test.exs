@@ -88,6 +88,67 @@ defmodule PingitServerWeb.ApiContractTest do
     assert json_response(conn, 200) == %{"status" => "ok", "service" => "PingIT"}
   end
 
+  describe "password reset (M1-F S4)" do
+    test "forgot 202 matches ForgotAccepted and has the fixed body", %{conn: conn, spec: spec} do
+      email = "contract-forgot-#{System.unique_integer([:positive])}@example.test"
+      conn = post(conn, ~p"/api/v1/auth/password/forgot", %{"email" => email})
+
+      assert_contract(conn, spec, :post, "/api/v1/auth/password/forgot")
+      assert json_response(conn, 202) == %{"status" => "accepted"}
+    end
+
+    test "forgot 422 matches ErrorEnvelope keyed by email", %{conn: conn, spec: spec} do
+      conn = post(conn, ~p"/api/v1/auth/password/forgot", %{"email" => "not-an-address"})
+
+      assert_contract(conn, spec, :post, "/api/v1/auth/password/forgot")
+      assert_error(conn, 422, "validation_failed")
+      assert %{"error" => %{"details" => %{"email" => _}}} = json_response(conn, 422)
+    end
+
+    test "reset 204 matches the documented response with no body", %{conn: conn, spec: spec} do
+      email = "contract-reset-#{System.unique_integer([:positive])}@example.test"
+
+      {:ok, :accepted} =
+        PingitServer.Accounts.register_user(%{
+          email: email,
+          password: "correct horse battery",
+          display_name: "Contract",
+          timezone: "Etc/UTC",
+          locale: "en"
+        })
+
+      user = Repo.get_by!(PingitServer.Accounts.User, email: email)
+      {:ok, %{token: token}} = PingitServer.Accounts.create_password_reset_token(user.id, email)
+
+      conn =
+        post(conn, ~p"/api/v1/auth/password/reset", %{
+          "token" => token,
+          "password" => "a brand new passphrase"
+        })
+
+      assert_contract(conn, spec, :post, "/api/v1/auth/password/reset")
+      assert conn.status == 204
+      assert conn.resp_body == ""
+    end
+
+    test "reset 422 matches ErrorEnvelope with the generic token detail", %{
+      conn: conn,
+      spec: spec
+    } do
+      conn =
+        post(conn, ~p"/api/v1/auth/password/reset", %{
+          "token" => "not-a-real-token",
+          "password" => "a brand new passphrase"
+        })
+
+      assert_contract(conn, spec, :post, "/api/v1/auth/password/reset")
+      assert_error(conn, 422, "validation_failed")
+
+      assert %{"error" => %{"details" => %{"token" => ["is invalid or has expired"]}}} =
+               json_response(conn, 422)
+    end
+  end
+
   describe "register" do
     test "202 for a new email and an identical 202 for a duplicate", %{conn: conn, spec: spec} do
       params = register_params()

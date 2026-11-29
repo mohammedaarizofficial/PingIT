@@ -62,6 +62,8 @@ defmodule PingitServerWeb.ApiSpec do
       "/api/health" => %PathItem{get: health_op()},
       "/api/v1/auth/register" => %PathItem{post: register_op()},
       "/api/v1/auth/login" => %PathItem{post: login_op()},
+      "/api/v1/auth/password/forgot" => %PathItem{post: forgot_op()},
+      "/api/v1/auth/password/reset" => %PathItem{post: reset_op()},
       "/api/v1/auth/session" => %PathItem{delete: logout_op()},
       "/api/v1/me" => %PathItem{get: me_op()}
     }
@@ -143,6 +145,72 @@ defmodule PingitServerWeb.ApiSpec do
           ),
         429 => response_ref("RateLimited"),
         503 => response_ref("ServiceUnavailable")
+      }
+    }
+  end
+
+  defp forgot_op do
+    %Operation{
+      operationId: "forgotPassword",
+      tags: ["auth"],
+      summary: "Request a password-reset email",
+      description:
+        "Public. Returns the same 202 body for a known and an unknown email, so the response " <>
+          "does not reveal whether an account exists. Delivery is asynchronous: a reset email is " <>
+          "queued and sent in the background, and only the most recent unused token works. " <>
+          "Validation runs first (422 for a missing, non-string or malformed email). Then the " <>
+          "rate limits apply: 5 requests per hour per client IP and 3 per hour per normalised " <>
+          "email. Returns 503 when no mail provider is configured, and 503 when the request " <>
+          "cannot be queued.",
+      security: [],
+      requestBody: %RequestBody{
+        required: true,
+        content: %{
+          "application/json" => %MediaType{schema: schema_ref("ForgotPasswordRequest")}
+        }
+      },
+      responses: %{
+        202 => json_response("Request accepted.", schema_ref("ForgotAccepted")),
+        400 => response_ref("BadRequest"),
+        422 =>
+          json_response(
+            "Validation failed. The email is missing, not a string, or malformed; " <>
+              "`error.details` is keyed by `email`.",
+            schema_ref("ErrorEnvelope")
+          ),
+        429 => response_ref("RateLimited"),
+        503 => response_ref("ServiceUnavailable")
+      }
+    }
+  end
+
+  defp reset_op do
+    %Operation{
+      operationId: "resetPassword",
+      tags: ["auth"],
+      summary: "Set a new password with a reset token",
+      description:
+        "Public. Consumes the single-use token from the reset email, sets the new password, " <>
+          "revokes every session of the account and every other unused reset token. The " <>
+          "password policy is checked before the token. Any unusable token (invalid, expired, " <>
+          "already used or revoked) returns the same 422 with a generic message. Rate limit: " <>
+          "20 requests per 15 minutes per client IP. Unknown keys, including any user " <>
+          "identifier, are ignored.",
+      security: [],
+      requestBody: %RequestBody{
+        required: true,
+        content: %{"application/json" => %MediaType{schema: schema_ref("ResetPasswordRequest")}}
+      },
+      responses: %{
+        204 => %Response{description: "Password changed. No response body."},
+        400 => response_ref("BadRequest"),
+        422 =>
+          json_response(
+            "Validation failed. An unusable token is reported under `token` as \"is invalid or " <>
+              "has expired\". A password that fails the policy is reported under `password`.",
+            schema_ref("ErrorEnvelope")
+          ),
+        429 => response_ref("RateLimited")
       }
     }
   end
@@ -391,6 +459,50 @@ defmodule PingitServerWeb.ApiSpec do
         type: :object,
         required: [:user],
         properties: %{user: schema_ref("User")}
+      },
+      "ForgotPasswordRequest" => %Schema{
+        title: "ForgotPasswordRequest",
+        type: :object,
+        required: [:email],
+        description: "Unknown keys are ignored.",
+        properties: %{
+          email: %Schema{
+            type: :string,
+            description:
+              "Trimmed and lowercased by the server. Must look like an address (conservative " <>
+                "format check). The response does not depend on whether an account exists."
+          }
+        },
+        example: %{email: "user@example.com"}
+      },
+      "ResetPasswordRequest" => %Schema{
+        title: "ResetPasswordRequest",
+        type: :object,
+        required: [:token, :password],
+        description: "Unknown keys, including any user identifier, are ignored.",
+        properties: %{
+          token: %Schema{
+            type: :string,
+            description:
+              "The single-use token from the reset email, entered manually. URL-safe Base64 " <>
+                "without padding (43 characters)."
+          },
+          password: %Schema{
+            type: :string,
+            format: :password,
+            description:
+              "At least 12 grapheme clusters. The server enforces a maximum of 1024 UTF-8 " <>
+                "bytes (a byte limit, not a character limit, so it is not expressed as " <>
+                "maxLength). NUL is rejected. Checked before the token."
+          }
+        },
+        example: %{token: "example-token-not-real", password: "example-password-not-real"}
+      },
+      "ForgotAccepted" => %Schema{
+        title: "ForgotAccepted",
+        type: :object,
+        required: [:status],
+        properties: %{status: %Schema{type: :string, enum: ["accepted"]}}
       },
       "Health" => %Schema{
         title: "Health",

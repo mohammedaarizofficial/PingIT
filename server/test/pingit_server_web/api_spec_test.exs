@@ -11,6 +11,8 @@ defmodule PingitServerWeb.ApiSpecTest do
   @documented_paths [
     "/api/health",
     "/api/v1/auth/login",
+    "/api/v1/auth/password/forgot",
+    "/api/v1/auth/password/reset",
     "/api/v1/auth/register",
     "/api/v1/auth/session",
     "/api/v1/me"
@@ -30,7 +32,7 @@ defmodule PingitServerWeb.ApiSpecTest do
       assert [%{"url" => "http://localhost:4000"}] = json["servers"]
     end
 
-    test "documents exactly the five API paths and nothing else", %{json: json} do
+    test "documents exactly the seven API paths and nothing else", %{json: json} do
       assert json["paths"] |> Map.keys() |> Enum.sort() == @documented_paths
     end
 
@@ -40,6 +42,8 @@ defmodule PingitServerWeb.ApiSpecTest do
       assert Map.keys(paths["/api/v1/auth/register"]) == ["post"]
       assert Map.keys(paths["/api/v1/auth/login"]) == ["post"]
       assert Map.keys(paths["/api/v1/auth/session"]) == ["delete"]
+      assert Map.keys(paths["/api/v1/auth/password/forgot"]) == ["post"]
+      assert Map.keys(paths["/api/v1/auth/password/reset"]) == ["post"]
       assert Map.keys(paths["/api/v1/me"]) == ["get"]
     end
 

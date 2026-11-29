@@ -58,6 +58,26 @@ defmodule PingitServer.Accounts.User do
   end
 
   @doc """
+  Password-reset input (M1-F S2). Casts only `:password` and applies the registration
+  password policy (12 graphemes minimum, 1024 bytes maximum, no NUL). When the password is
+  valid, the Argon2id hash is stored as a change. `hashed_password` is never cast from
+  attributes.
+  """
+  def password_reset_changeset(user, attrs) do
+    user
+    |> cast(attrs, [:password])
+    |> validate_required([:password])
+    |> validate_password_length()
+    |> put_hashed_password()
+  end
+
+  defp put_hashed_password(%Ecto.Changeset{valid?: true} = changeset) do
+    put_change(changeset, :hashed_password, Password.hash(get_change(changeset, :password)))
+  end
+
+  defp put_hashed_password(changeset), do: changeset
+
+  @doc """
   Trusted, server-side writes only. Never call this with request params.
   """
   def server_changeset(user, attrs) do

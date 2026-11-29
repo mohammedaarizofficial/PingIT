@@ -51,21 +51,21 @@ erDiagram
 | timezone | text not null | IANA |
 | locale | text not null default 'en' | localisation-ready |
 | settings | jsonb not null default '{}' | quiet hours, cooldown default |
-| reminder_device_id | uuid FK devices null | the one designated reminder device |
+| reminder_device_id | uuid null | the one designated reminder device. Intended composite FK `(id, reminder_device_id)` → `devices(user_id, id)` with `ON DELETE SET NULL (reminder_device_id)`: approved in principle 2026-11-29; migration in M1-F S6, not yet created. The current single-column FK (migration `20261128100005`) is replaced by that migration. |
 
 ### user_tokens
 | column | type | notes |
 |---|---|---|
 | id | uuid PK | |
 | user_id | uuid FK | |
-| device_id | uuid FK null | |
+| device_id | uuid null | Intended composite FK `(user_id, device_id)` → `devices(user_id, id)` with `ON DELETE CASCADE`: approved in principle 2026-11-29; migration in M1-F S6, not yet created. `SET NULL` is not used because `user_id` is not null. |
 | context | text | `session` / `reset_password` / `confirm` |
 | token_hash | bytea unique | SHA-256 of a random 32-byte token |
 | sent_to | text null | email for reset/confirm |
 | inserted_at | timestamptz not null | added 2026-11-27 (Module 1) |
-| expires_at, last_used_at, revoked_at | timestamptz | session: 60-day sliding, renewed at most once per 24 hours; reset tokens are single-use (consumed by setting `revoked_at`) and expire after 1 hour |
+| expires_at, last_used_at, revoked_at | timestamptz | session: 60-day sliding, renewed at most once per 24 hours; reset tokens are single-use (consumed by setting `revoked_at`), expire after 1 hour, and are invalidated by a newer reset request for the same user (approved 2026-11-29) |
 
-Token rules (approved 2026-11-27): 32 cryptographically random bytes per token; only `SHA-256(token)` is stored in `token_hash`; the raw token is never logged. `device_id` is logical session management, not cryptographic device binding. Logout revokes one session token. Password reset revokes all `session` tokens of the user in the same transaction as the password change.
+Token rules (approved 2026-11-27): 32 cryptographically random bytes per token; only `SHA-256(token)` is stored in `token_hash`; the raw token is never logged. `device_id` is logical session management, not cryptographic device binding. Logout revokes one session token. Password reset revokes all `session` tokens of the user in the same transaction as the password change. Reset-token generation, hashing and delivery are described in the reset-token rules below.
 
 ### devices
 | column | type | notes |
@@ -79,6 +79,27 @@ Token rules (approved 2026-11-27): 32 cryptographically random bytes per token; 
 | last_seen_at, last_planner_run_at | timestamptz | |
 | planned_region_count | integer | |
 | revoked_at | timestamptz | |
+
+### M1-F ownership constraints (approved in principle 2026-11-29; not implemented)
+
+Migration is **not created**. It is M1-F S6 and needs separate implementation authorization.
+
+- **Unique index** `devices(user_id, id)`: target for the composite foreign keys below. `id` remains the primary key.
+- **users → devices:** composite FK `(id, reminder_device_id)` referencing `devices(user_id, id)` with `ON DELETE SET NULL (reminder_device_id)`. Replaces the single-column FK from migration `20261128100005`. The `SET NULL` column list requires PostgreSQL 15 or later; the project uses PostgreSQL 18. Optional index on `users(reminder_device_id)` (B2 finding L3).
+- **user_tokens → devices:** composite FK `(user_id, device_id)` referencing `devices(user_id, id)` with `ON DELETE CASCADE`. Replaces the single-column FK from migration `20261128100004`. `SET NULL` on `device_id` is not used because `user_id` is not null.
+- **Revoked devices:** a composite FK cannot enforce `revoked_at IS NULL`. The reminder-device and token paths must check it in the application or in the same atomic statement.
+- **Existing-data validation (before S6 runs):** each query must return zero rows.
+  - `SELECT u.id FROM users u JOIN devices d ON d.id = u.reminder_device_id WHERE d.user_id <> u.id;`
+  - `SELECT t.id FROM user_tokens t JOIN devices d ON d.id = t.device_id WHERE d.user_id <> t.user_id;`
+- **Rollback:** drop the two composite FKs and the unique index, then restore the single-column FKs (`users.reminder_device_id` → `devices(id)` `ON DELETE SET NULL`; `user_tokens.device_id` → `devices(id)` `ON DELETE CASCADE`). The rollback is tested on a throwaway database, and it is not run against shared data without approval.
+- **Oban table:** the `oban_jobs` table is created by `Oban.Migration` in S1. It is not part of this schema.
+
+### Reset-token rules (M1-F, approved 2026-11-29)
+
+- Reset tokens expire one hour after creation and are single use (`revoked_at` set on consumption).
+- A new reset request invalidates earlier unused `reset_password` tokens for the same user (D-R3).
+- The Oban worker generates the token and stores only its SHA-256 hash. `sent_to` is set from the stored user email, never from job args. The raw token is never persisted, logged or sent in telemetry.
+- Consumption is conditional or uses a row lock, so concurrent reset attempts cannot both succeed.
 
 ### device_reminder_acks
 PK (`device_id`, `reminder_id`), `lock_version` (upsert with `GREATEST`), `acked_at`.

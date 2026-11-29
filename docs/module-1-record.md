@@ -99,7 +99,7 @@ Resolved before acceptance:
 
 Deferred:
 - **M2 (M1-C1; legacy: task C):** the schema changesets cast ownership and security fields (`user_id`, `reminder_device_id`, `device_id`, `token_hash`, `revoked_at`, `settings`). M1-C1 must use explicit, per-operation changesets. (Commit `93c9a64` reports explicit changesets; this finding has not been re-reviewed or closed in this record.)
-- **M3 (M1-C1/M1-C2/M1-F; legacy: task C):** nothing in the database ensures that `reminder_device_id` or `user_tokens.device_id` belongs to the same user. Ownership checks belong to the endpoints (section 5.5). A composite foreign key is an option to decide. Not closed in this record.
+- **M3 (M1-C1/M1-C2/M1-F; legacy: task C):** nothing in the database ensures that `reminder_device_id` or `user_tokens.device_id` belongs to the same user. Ownership checks belong to the endpoints (section 5.5). A composite foreign key is an option to decide. Update 2026-11-29: composite ownership FKs are approved in principle (D-FK1, `module-1-authentication.md` section 3; `ARCHITECTURE.md` D30). The migration is planned for M1-F S6 and is not implemented. This finding is not closed.
 - **L2:** the suite does not cover every NOT NULL column, or index presence (verified with ad hoc queries).
 - **L3:** no index on `users.reminder_device_id`.
 - **L4:** rollback is verified manually, not automated.
@@ -149,3 +149,189 @@ Reproduced on this Windows machine (`mix deps.loadpaths`, MIX_ENV=test: 10 of 30
 ### Not verified
 - GitHub Actions execution of the two new jobs.
 - E1 fresh clone: no Windows Sandbox or VM available from this session.
+
+## M1-F S0 — documentation reconciliation (planning; no implementation)
+
+Date: 2026-11-29. Scope: documentation and API contract only. No application code, dependency, migration, test or OpenAPI JSON was changed. No M1-F verification has been run, and none is claimed.
+
+**Approved decisions** (recorded in `module-1-authentication.md` section 3, `ARCHITECTURE.md` D28–D30, `DATABASE_SCHEMA.md`):
+- D1 / D-P2: Oban for asynchronous reset-email delivery. Not installed. Dependency, configuration and migration belong to S1.
+- D2 / D-FK1: composite ownership FKs approved in principle. Migration requires existing-data validation and separate authorization (S6). Application-level ownership checks remain mandatory.
+- D3 / D-P3: production email provider deferred. No provider or credentials selected. Production reset delivery is unavailable.
+- D4 / D-R3: a new reset request invalidates earlier unused reset tokens.
+- D5 / D-RL1: forgot 5/hour per IP and 3/hour per normalized email, before lookup; reset 20/15 minutes per IP only.
+- D6 / D-R4: unusable reset token returns `422 validation_failed`, `{"token": ["is invalid or has expired"]}`.
+- D7: API defaults (see `API_SPEC.md` sections 2, 2.1 and 3).
+- D8: production forgot route returns `503 service_unavailable` until a provider is approved. It never returns `202` when delivery is unavailable.
+- C3: reset validates password policy first, then token.
+- C4: device-management endpoints return `404` for foreign, missing and revoked devices. The login claim flow keeps `422`.
+
+**Oban job design (for S1 implementation):** job arguments contain only `user_id`, or `nil` for unknown accounts. No email, token, token hash or link is ever stored in job args. The worker generates the token and stores only its SHA-256 hash. Retries may replace an earlier token, so only the latest valid token works. Exactly-once delivery is not claimed. Retry counts and pruning are S1 decisions. S1 must test that Oban logs and telemetry expose no args or tokens.
+
+**Implementation sequence:** S0 documentation (this entry). S1 Oban foundation. S2 reset context. S3 reset email worker. S4 forgot/reset routes, rate limits and OpenAPI regeneration. S5 `PATCH /api/v1/me`. S6 composite-FK migration (separate authorization). S7 reminder device and device management.
+
+**Blockers and open items:**
+- Production email provider (D3): blocks production reset delivery and the production forgot route.
+- Composite FK migration (S6): needs existing-data validation and separate authorization. Not created.
+- Oban installation and migration (S1): needs dependency approval at install time.
+- Device field list, `PUT` response shape and `DELETE` semantics are approved as documented in `API_SPEC.md` section 3 but are not yet verified by any test.
+- Retry counts and Oban pruning settings: S1 decisions.
+- OpenAPI regeneration: S4.
+- Physical-device tests and a fresh-clone run remain outstanding for Module 1.
+
+## M1-F S1 — Oban foundation (implementation and acceptance fixes, 2026-11-29)
+
+Scope: infrastructure only. No worker, token, email, route, rate limit, queue, Lifeline or composite-FK migration was added.
+
+**Dependency and migration.** `oban` 2.24.2 (`mix.lock`, `{:oban, "~> 2.24"}`). Migration `20261129100001_add_oban_jobs`: `Oban.Migration.up(version: 14)` / `down(version: 1)`. Round trip verified on the throwaway database `pingit_s1_roundtrip_test`: up, rollback one step, up.
+
+**Retention (approved 2026-11-29).**
+- Plugin: `Oban.Pruner`, `max_age: 604800` seconds (7 days), set in `config/config.exs`. The deprecated name `Oban.Plugins.Pruner` was replaced. Oban maps it to `Oban.Pruner` at normalisation (`deps/oban/lib/oban/config.ex`, `normalize_plugins`, `rename_plugin`), so the running module is `Oban.Pruner`.
+- Eligible states and the timestamp each uses (`deps/oban/lib/oban/engines/basic.ex`, `prune_jobs/3`):
+
+| State | Age measured from |
+|---|---|
+| `completed` | `scheduled_at` (not completion time) |
+| `cancelled` | `cancelled_at` |
+| `discarded` | `discarded_at` |
+
+- Never deleted by age: `suspended`, `scheduled`, `available`, `executing`, `retryable`.
+- Not a completion-time guarantee: a completed job whose scheduled time is more than 7 days old is deleted on the next pruning pass after it completes. Completion time is not used. Do not describe the retention as "7 days after completion".
+- Schedule and limits (Oban defaults, not overridden): pruning every 30 seconds (`deps/oban/lib/oban/pruner.ex`, `interval`), at most 10,000 rows per pass, and only on the Peer leader (`Oban.Peers.Database` in dev and prod). The Pruner's `check_leadership_and_delete_jobs/1` calls `Oban.Engine.prune_jobs/3`.
+- Test mode: `testing: :manual` clears plugins, so the Pruner does not run in tests.
+- Not claimed: that every job row is deleted seven days after it is created or completed.
+
+**Job argument privacy.** S1 stores job arguments as supplied. It does not enforce the future reset-job restriction. Future reset jobs may carry only `user_id` or `nil`. Raw tokens, token hashes, email addresses and reset links must never be persisted in job arguments. S3 must enforce this in code and tests, for example by overriding the generated `new/2`, which Oban marks overridable (`deps/oban/lib/oban/worker.ex`, `defoverridable`), and by testing every worker module.
+
+**Retry-exhaustion logging (`oban_privacy_test.exs`).**
+- `Oban.Repo.transaction/3` retries `Postgrex.Error`, `DBConnection.ConnectionError` and `UndefinedFunctionError` (`deps/oban/lib/oban/errors.ex`, `@retryable_errors`). With `on_exhausted: :log`, it logs `inspect(error)` (`deps/oban/lib/oban/repo.ex`, `exhausted/3`).
+- The characterisation test shows that the logged error includes Postgrex constraint `detail` text, which can contain the offending value (for example `Key (email)=(...)`).
+- Assessment: the Pruner's delete raises no constraint errors, so this path is low risk for the Pruner. The log is not safe for arbitrary transactions. S1 application code does not use `Oban.Repo.transaction`, so no current path logs such detail. S3 must not add one without review.
+
+**Debug-level Ecto query logging (`oban_privacy_test.exs`).**
+- The test repo sets `log: false`. The production repo sets no `log` option, so ecto_sql defaults to `:debug` (`deps/ecto_sql/lib/ecto/adapters/sql.ex`, around line 883).
+- Production silences that default only through its Logger level, `config :logger, level: :info` (`config/prod.exs`).
+- Characterisation: one query run with `log: :debug` writes its bound parameters to the log, including job arguments. Debug query logging must stay off in production. Enabling `:debug` globally, or per repo, would expose job arguments.
+- The test lowers the global Logger level to `:debug` for that module only and restores it on exit. A process-level override does not work here, because the test config's global `:warning` level filters messages first.
+
+**Configuration and production.**
+- Production mailer: `PingitServer.Mailer.Unavailable` (fail-closed; no provider approved, D3). Config inspection confirms no Local adapter; no production boot was performed.
+- Production boot requires `DATABASE_URL` and `SECRET_KEY_BASE` (`config/runtime.exs`). Not verified with a boot.
+
+**Tests added or revised in the acceptance fixes.**
+- `test/pingit_server/mailer_oban_config_test.exs`: asserts the normalised Oban configuration (`Oban.Config.new/1`). Dev and prod run `[{Oban.Pruner, [max_age: 604800]}]`. Test is manual with no plugins. The source file must not name `Oban.Plugins.Pruner`.
+- `test/pingit_server/oban_retention_test.exs`: the state and timestamp table above, run through `Oban.Engine.prune_jobs/3`. This function is `@doc false`. The coupling is accepted because oban is pinned to `~> 2.24`; any upgrade must re-run this file.
+- `test/pingit_server/oban_privacy_test.exs`: the two characterisation tests above, plus a positive control and a negative control for query logging.
+
+**Outstanding for S3 planning (not implemented in S1).**
+- No queue is configured, so jobs inserted in dev or prod would not run.
+- Lifeline is not configured, so jobs stuck in `executing` after a crash are never rescued.
+- Retry counts and worker-specific policies are not decided.
+- The argument-enforcement tests are not written.
+- The throwaway databases `pingit_s1_roundtrip_test` and `pingit_b2_roundtrip` still exist; removing them needs owner approval.
+
+## M1-F S2 — password-reset context: verification notes and outstanding issues
+
+Scope: `Accounts.create_password_reset_token/2`, `Accounts.reset_password/2`, `User.password_reset_changeset/2`, the stale-authentication check in `Accounts.issue_session/2`, and the partial unique index migration `20261129100002`.
+
+**Fault-injection trigger (`reset_rollback_test.exs`).** The test creates a `BEFORE UPDATE` trigger and its function on `user_tokens` to make session revocation fail after the password update. Both are created inside the test's sandbox transaction, so PostgreSQL's transactional DDL discards them at sandbox rollback, including when the test fails. Verified after a passing run: `pingit_test` and `pingit_concurrency_test` each contain zero non-internal triggers and zero test functions (`test_fail%`, `pingit_concurrency_gate%`). The failure-path cleanup is argued from sandbox semantics, not tested by forcing a failure during cleanup.
+
+**Concurrency pool size.** Configured, not merely documented: `config/test.exs` reads `TEST_DB_POOL_SIZE` (default `schedulers × 2`). The CI concurrency job sets it to 44 (`.github/workflows/ci.yml`). Both concurrency test modules check the pool size and fail with a clear message if it is too small. Local reproduction:
+
+    TEST_DB_POOL_SIZE=44 POSTGRES_TEST_DB=pingit_concurrency_test mix test --only concurrency --warnings-as-errors
+
+**Clock.** Reset-token expiry uses the database clock. `create_password_reset_token/2` sets `expires_at` to `(now() AT TIME ZONE 'UTC') + 1 hour`. `reset_password/2` accepts only rows with `expires_at > (now() AT TIME ZONE 'UTC')`. The columns are `timestamp without time zone` (verified in `information_schema`), so the UTC conversion matches. `now()` is the transaction start time, so expiry is judged at the start of the reset transaction. The difference is milliseconds and consistent between creation and consumption. Revocation timestamps (`revoked_at`) still come from the application clock. This is a minor inconsistency to tidy later, not a correctness defect.
+
+**Verification (S2 final, current on-disk code).** Full suite with warnings as errors: 389 passed, 8 excluded. Concurrency on `pingit_concurrency_test`: 8 passed. Rollback test alone: 1 passed. Dialyzer (dev): 0 errors. Format check: exit 0. Credo: no issues. OpenAPI drift check: exit 0 (earlier in S2).
+
+**Outstanding issue: DaisyUI lock mismatch (separate from S2, not fixed).** Mix sometimes reports `Unchecked dependencies ... daisyui ... lock mismatch` on a cold start, even when `mix.lock` and the checkout agree. It recurred at least four times during S2 (focused run, full suite twice, Credo), and every run passed on retry. No dependency state was changed to work around it. Cause, from the M1-C6 record: `System.cmd("git", ...)` from a fresh BEAM intermittently returns empty output. Still unexplained for this machine. Action needed: make the cold start deterministic (for example, run `mix deps.loadpaths` once before tests, or investigate the Git probe), and verify on Linux CI, where it has not been observed. Owner to decide priority.
+
+## M1-F S3 — password-reset email delivery (implemented 2026-11-29)
+
+Scope: the Oban worker, its enqueue function, the reset-email builder, mailer delivery detection, boot validation, Oban queue and Lifeline configuration, and minimal Accounts helpers. No HTTP route, OpenAPI change, mobile screen, production provider, or migration.
+
+**Implementation.**
+- `PingitServer.Accounts.PasswordResetWorker` (queue `:password_reset`, `max_attempts: 5`, `timeout/1` = 2 minutes). Uniqueness: `period: :infinity, fields: [:worker, :args], keys: [:user_id], states: :incomplete`.
+- Job arguments are `%{"user_id" => uuid | nil}` only. The recipient is read from the database. A `nil` job performs no lookup and sends nothing.
+- Flow for a known user: check out one connection; `pg_try_advisory_lock(hashtextextended('password_reset:' || user_id, 0))`; if not acquired, return `{:snooze, 20}` without creating a token. If acquired: create the token (`Accounts.create_password_reset_token/2`), send the email, release the lock in `after`, and return the connection.
+- Every failed attempt revokes exactly its own token (`Accounts.revoke_reset_token/1`, matched by hash).
+- `PingitServer.Accounts.PasswordResetEmail`: plain text, token for manual entry, one-hour expiry stated, no URL, sender from `:mail_from` (unset in dev and production; test value `noreply@example.test`).
+- `PingitServer.Mailer.delivery_mode/0` and `configured?/0`: `:local`, `:test`, `:provider` or `:unavailable`. A provider is `:provider` only when `validate_config/1` passes and a sender is set. `assert_boot_config!/0` runs at startup and fails only when a provider is selected but misconfigured. An absent provider lets the application boot. Error text never includes configuration values.
+- `PasswordResetWorker.enqueue/2` returns `{:ok, :enqueued}` or `{:ok, :coalesced}`. Coalescing is expected behaviour, detected from `conflict?`.
+
+**Failure classification.**
+
+| Outcome | Worker return | Token |
+|---|---|---|
+| Provider unavailable (`Unavailable`) | `{:cancel, :provider_not_configured}` | revoked |
+| Sender missing (`:from_not_set`) | `{:cancel, :sender_not_configured}` | revoked |
+| Adapter configuration invalid (`ArgumentError`) | `{:cancel, :adapter_misconfigured}` | revoked |
+| Any other provider error or exception | `{:error, :delivery_failed}` (retried) | revoked |
+| Revocation fails | `{:error, :revoke_failed}` (retried) | not revoked; retry creates a newer one |
+| Database unavailable | `{:error, :database_unavailable}` (retried) | none created |
+| Unknown user | `{:cancel, :user_not_found}` | none |
+| Malformed arguments | `{:cancel, :invalid_arguments}` | none |
+
+Provider error terms and exception messages are discarded, never inspected, returned, logged, or persisted. Persisted Oban errors therefore hold only these atoms. Retry exhaustion: the final attempt revokes its token before returning the error.
+
+**Oban and Lifeline.** Queue `password_reset: 2`. `{Oban.Lifeline, rescue_after: {10, :minutes}}` (the deprecated name `Oban.Plugins.Lifeline` is not used). `rescue_after` is far longer than the 2-minute timeout, so a live execution is not rescued.
+
+**Verified dependency behaviour (installed versions: Oban 2.24.2, Ecto SQL 3.14.0, Postgrex 0.23.0, Swoosh 1.30.0, PostgreSQL 18.7).**
+- Insert-time uniqueness uses `pg_try_advisory_xact_lock` **only when the Oban instance runs with `testing: :disabled`**. The `:manual` test mode returns `:ok` without locking (`deps/oban/lib/oban/engines/basic.ex`, `acquire_lock/2`). The default test instance therefore cannot exercise insert-time serialization. The race test uses a dedicated `:disabled` instance without queues or plugins.
+- Snooze, completion and discard all update only rows still in `executing` with a matching `attempted_at` (`ack_query/2`). Snooze decrements `attempt`, so snoozes consume no attempts.
+- Session advisory locks survive `COMMIT` and are released when the holding session ends (verified read-only with three psql sessions against PostgreSQL 18.7).
+- Swoosh delivery telemetry metadata contains the email and the adapter configuration (`deps/swoosh/lib/swoosh/mailer.ex`). No handler is attached (tested), and any future telemetry integration must redact `email`, `config`, `result` and `error`.
+
+**Tests executed and results.**
+- Full sandboxed suite, `mix test --warnings-as-errors`: **421 passed, 0 failures, 14 excluded** (concurrency).
+- Concurrency suite, `TEST_DB_POOL_SIZE=44 POSTGRES_TEST_DB=pingit_concurrency_test mix test --only concurrency --warnings-as-errors`: **14 passed, 0 failures** (4 earlier login and registration races, 4 S2 reset races, 6 S3).
+- S3 concurrency cases: simultaneous insert (4 requests → 1 enqueued, 3 coalesced, on the `:disabled` instance); lock contention snoozes with no token, and succeeds after release; a different user is not blocked; a slow provider holds one user's lock, the same user snoozes, another user proceeds, and the blocked send completes with one token; a killed lock holder releases the lock through connection close; an exception releases the lock and leaves no token.
+- Format (`mix format --check-formatted`): exit 0. Credo (`mix credo`): "found no issues". Dialyzer (dev): 0 errors. OpenAPI drift check: exit 0.
+- Not separately rerun after the last format-only change: the full suite (its last run preceded a formatting-only change to one test file).
+
+**Residual delivery risks (owner-approved; documented, not eliminated).**
+- At-least-once delivery. If a provider accepts an email and the worker loses the response, a retry sends another email with a newer token. The earlier link then fails. Exactly-once is not claimed.
+- Lost PostgreSQL session during an in-flight send. The advisory lock ends with the session, so another execution may create a newer token while an older email is still being sent. The older link may then be invalid. No token is exposed.
+- A crash on the final attempt, before revocation, leaves one unused token valid until its one-hour expiry.
+- Oban's stored `errors` hold only the returned atoms (verified by construction and return-value tests). The tests did not inspect a persisted `oban_jobs.errors` row after a real failed run.
+
+**Owner-supplied configuration still required.**
+- `:pingit_server, :mail_from`: the production sender (no domain exists in the repository). Unset means delivery fails with `:sender_not_configured`. Development also needs a sender for the mailbox.
+- A production provider (none selected, per D3). Until then the forgot route (S4) must return 503 when `Mailer.configured?/0` is false.
+
+**Acceptance audit corrections (2026-11-29).** Verified by a second, independent pass:
+- **Timeout.** The earlier text said the 30-second provider timeout was enforced by the adapter or client. That was not true: Swoosh enforces no timeout (`deps/swoosh/lib/swoosh/mailer.ex` contains none), and the only other bound is Req's 15-second socket `receive_timeout` in the production API client. The worker now bounds every send at 30 seconds with a linked task that is shut down on expiry (`PasswordResetWorker.deliver_message/1`). A timeout returns `{:error, :delivery_timeout}` and revokes the attempt's token. The two-minute Oban worker timeout still applies to the whole job. Tested by a controlled blocking adapter with a short bound.
+- **ArgumentError.** Only a failed adapter-configuration check is permanent. The worker runs `Mailer.adapter_config_valid?/0` (the adapter's own `validate_config/1`, reporting pass or fail only) first, and maps only that failure to `:adapter_misconfigured`. Any other `ArgumentError` is `{:error, :delivery_failed}`, which is retryable. Tested with an unrelated `ArgumentError` from the adapter.
+- **Persisted Oban errors.** Verified through the real executor (`test/pingit_server/accounts/password_reset_executor_test.exs`, dedicated `testing: :disabled` instance with one queue and a leader for staging). A failed attempt is persisted as Oban records it, and no sentinel appears in `errors`, `args`, `meta` or `tags`, or in captured logs. Persisted values contain only the safe atom `delivery_failed`.
+- **Final attempt.** Verified through the real executor, with the stager moving each retry: five attempts are recorded, the job ends `discarded`, five tokens were created, and all five are revoked.
+- **Startup.** Scenario A (no provider) passes the start path, and the mailer reports `:unavailable`. Scenario B (provider misconfigured) raises from `PingitServer.Application.start/2` before any supervisor is created, and the message contains no configuration or sender values. Both tested with the real start function.
+- **Defect found and fixed during the audit.** The bound read a configuration key that a test had restored to `nil`, so `Task.yield/2` received `nil` and the failure was misreported as `:database_unavailable`. The fix uses the default for an unset or `nil` value, and tests restore environment keys by deleting them when they were unset.
+- **Finding, not fixed:** Oban records raised exceptions in full (`Exception.format`, `deps/oban/lib/oban/job.ex` `format_attempt/1`). The worker converts every exception it catches to an atom, so none reaches Oban. An exception that escapes the worker would be recorded, but none is expected.
+
+**Final acceptance checks (2026-11-29).**
+- **Fresh startup without a provider.** `test/pingit_server/fresh_startup_test.exs` (tag `:fresh_startup`, excluded from the default run; `mix test --only fresh_startup`). It stops the running application, calls the real `PingitServer.Application.start/2`, and verifies a fresh supervisor is registered, Oban and the repo are alive, the mailer reports `:unavailable`, and no credential or sender value is logged. It then stops that supervisor and restarts the application. It runs with a small repo pool, because the stopped pool's connections were still closing and exhausted PostgreSQL's `max_connections` (100) when the full-size pool started. **This is a fresh supervision tree in the test environment, not a production release boot.** A production boot still needs `DATABASE_URL` and `SECRET_KEY_BASE` and is not verified.
+- **Unexpected exceptions, exits and throws through the real executor.** Before the fix, an `exit` or a `throw` raised by the send escaped the worker's `rescue`. Oban recorded the full reason, so the persisted `oban_jobs.errors` held the raw token, the address, the body and the credential (verified by the failing regression run). The worker now catches exits, throws and exceptions at each boundary it controls, so only fixed atoms leave it. An exception was already safe, because the rescue caught it. `test/pingit_server/accounts/password_reset_executor_test.exs` covers all three through the real executor: the job is `retryable`, the safe atom is recorded, and no sentinel appears in persisted fields or logs.
+
+**Not verified.** Real provider behaviour and error classification. A production release boot. GitHub Actions.
+
+## M1-F S4 — password-reset HTTP integration (implemented 2026-11-29)
+
+Routes (both public, `security: []`): `POST /api/v1/auth/password/forgot` and `POST /api/v1/auth/password/reset`.
+
+**Forgot order (fixed).** (1) validate the email (missing, non-string or malformed returns 422 keyed by `email`); (2) apply the forgot IP limit (5 per hour) and the per-email limit (3 per hour, HMAC of the normalized email, never the plaintext), returning 429 with integer `Retry-After`, or 503 fail-closed when the limiter is unavailable; (3) 503 when `Mailer.configured?/0` is false, before any lookup; (4) look up the account (`Accounts.find_user_id_by_email/1`, the same normalization and validity rule as `authenticate/2`); an unknown account enqueues the nil-user job; (5) `PasswordResetWorker.enqueue/2`, where a coalesced enqueue is success; (6) 202 `{"status":"accepted"}`, identical for known and unknown accounts. Enqueue failure is 503 with no detail.
+
+**Why the forgot limits run in the controller, not the router.** The approved order validates before limiting. A router pipeline runs before any controller code, so it could not validate first. `PingitServerWeb.Plugs.RateLimit.consume/3` is called by the controller after validation. The reset limit stays a router pipeline, because it needs no validation first.
+
+**Reset.** `Accounts.reset_password/2` performs every check and change; the controller only reads `token` and `password` and ignores every other key. 204 with no body on success. An invalid, expired, reused or revoked token returns the same 422 `details: {"token": ["is invalid or has expired"]}`. A password that fails the policy returns 422 keyed by `password`. Reset works while the mailer is unavailable, and has no 503 for that condition.
+
+**Rate limits (approved; process-local).** `forgot_ip` 5 per 3600 s, `forgot_email` 3 per 3600 s, `reset_ip` 20 per 900 s. The limiter is per node and lost on restart, so limits are not global across instances. This is accepted until multi-instance deployment and must be revisited before then. No shared store, dependency or migration was added.
+
+**Fallback.** Added `{:error, :invalid_token}` (generic 422), `{:error, :invalid_password, changeset}` (422 keyed by `password`), and `{:error, :mailer_unavailable | :enqueue_failed}` (generic 503). Before this, the first two fell through to a function-clause crash.
+
+**Enumeration.** Known and unknown forgot requests return the same status and body, and perform the same lookup and enqueue pattern. Timing is structurally similar but **not proven equal**. Global conditions (mailer, enqueue, limiter) cannot depend on account existence. No email, user identifier, token or job detail appears in responses or logs.
+
+**OpenAPI.** Two new paths, `ForgotPasswordRequest`, `ResetPasswordRequest` and `ForgotAccepted`. The 1024-UTF-8-byte password limit is described in words, not as `maxLength`, because JSON Schema counts characters rather than UTF-8 bytes. `shared/openapi/openapi.json` was regenerated with `mix openapi.export`.
+
+**Verification (executed).** Full sandboxed suite with warnings as errors: 459 passed, 20 excluded. Concurrency suite on `pingit_concurrency_test` with `TEST_DB_POOL_SIZE=44`: 19 passed. Fresh-startup test alone: 1 passed. Format check, Credo ("found no issues", 497 modules and functions), Dialyzer (0 errors) and `mix openapi.export --check` all passed. No test-only trigger or function remains in either test database.
+
+**Limitations.** The concurrency race for forgot is covered at the worker and limiter levels, not by an HTTP-level race test. Timing equivalence is not proven. The limiter is process-local. The DaisyUI cold-start retry was used where it occurred, with no dependency change. The DaisyUI cold-start issue recurred in earlier steps and was handled by retry only, without dependency changes.

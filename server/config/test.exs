@@ -26,8 +26,15 @@ config :pingit_server, PingitServerWeb.Endpoint,
 # In test we don't send emails
 config :pingit_server, PingitServer.Mailer, adapter: Swoosh.Adapters.Test
 
+# Test-only sender for reset emails. Not a production address; no real mail leaves the test.
+config :pingit_server, :mail_from, {"PingIT Test", "noreply@example.test"}
+
 # Disable swoosh api client as it is only required for production adapters
 config :swoosh, :api_client, false
+
+# Oban in manual testing mode: no queues or plugins start. Jobs run only when a test
+# inserts them and then performs them explicitly (Oban.Testing).
+config :pingit_server, Oban, testing: :manual
 
 # Argon2 test overrides: the lowest values the library permits, for speed only.
 # m_cost 3 = 2^3 = 8 KiB (the minimum with parallelism 1), t_cost 1, parallelism 1.
@@ -42,7 +49,10 @@ config :argon2_elixir,
 config :pingit_server, PingitServer.Infra.RateLimiter,
   login_ip: [capacity: 1_000_000, period_s: 900],
   login_email: [capacity: 1_000_000, period_s: 900],
-  register_ip: [capacity: 1_000_000, period_s: 3600]
+  register_ip: [capacity: 1_000_000, period_s: 3600],
+  forgot_ip: [capacity: 1_000_000, period_s: 3600],
+  forgot_email: [capacity: 1_000_000, period_s: 3600],
+  reset_ip: [capacity: 1_000_000, period_s: 900]
 
 # Print only warnings and errors during test
 config :logger, level: :warning
