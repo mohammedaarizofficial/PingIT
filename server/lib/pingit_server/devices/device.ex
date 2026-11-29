@@ -34,6 +34,8 @@ defmodule PingitServer.Devices.Device do
     timestamps()
   end
 
+  @type t :: %__MODULE__{}
+
   @doc """
   Untrusted device input from a login request. Casts only the device attributes a
   client may supply. `user_id` is deliberately not castable here.

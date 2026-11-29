@@ -112,3 +112,40 @@ Race-safe duplicate-email handling is provided by the unique index on `users.ema
 - GitHub Actions CI. The branch has no upstream and has not been pushed.
 - Repository-wide `mix format --check-formatted` on a Windows CRLF checkout still fails for pre-existing files. This is the line-ending issue recorded above and is not a B2 problem.
 - The throwaway database `pingit_b2_roundtrip` remains on the local PostgreSQL server.
+
+## M1-C6 — Backend engineering verification
+
+Status: implemented and verified locally on Windows (Elixir 1.20.5, OTP 29.1). **Not yet run on GitHub Actions** (branch not pushed with these changes). E1 (fresh clone) is **BLOCKED**; E8 and E9 are not marked complete.
+
+### CI-2 Dialyzer
+- Dependency `{:dialyxir, "1.4.9", only: :dev, runtime: false}` (`erlex 0.2.9` transitive). Works on Elixir 1.20.5 / OTP 29.1.
+- Configuration (`server/mix.exs`): `plt_local_path` and `plt_core_path` `priv/plts` (git-ignored), `plt_add_apps: [:mix]` (the `Mix.Tasks.*` modules), default flags.
+- Before: 7 warnings, all `unknown_type` (existing `@spec`s referenced `User.t/0`, `Device.t/0`, `UserToken.t/0`, which did not exist). Fix: `@type t :: %__MODULE__{}` on the three schemas. After: 0 warnings, 0 suppressions, no ignore file.
+- PLT build 58.5 s (cold, one-off, local machine); analysis 3 s. `mix dialyzer` exit 0.
+- `--halt-exit-status` is a no-op in dialyxir 1.4.9 (prints a notice); the task already exits non-zero on warnings (observed exit 2 with the 7 warnings), so CI runs plain `mix dialyzer`.
+- `@spec` added to the plug `call/2` callbacks (`Authenticate`, `RequireDevice`, `RateLimit`, `LoopbackOnly`). `Accounts` and `Devices.claim_for_user` already had specs.
+
+### CI-3 Concurrency
+- `config/test.exs`: `TEST_DB_POOL_SIZE` (default unchanged: `System.schedulers_online() * 2`).
+- `mix test --only concurrency` selects the tests (the CLI include overrides the helper exclusion; 4 tests ran). Default `mix test` excludes them (4 excluded).
+- Barrier design (database-observable blocking, not elapsed time): each of the N tasks `Repo.checkout`s its own connection, reports `pg_backend_pid()` (the test asserts the pids are distinct) and waits for a `:go` message. A test-owned gate is closed before the tasks are released; the test polls `pg_stat_activity` until every task backend shows `wait_event_type = 'Lock'` on the expected statement, then releases the gate holder (a transaction that holds the lock until told to release). All N operations are therefore provably in flight at once. Correctness is asserted on the resulting rows, never on timing.
+  - Login scenario (20 tasks): a holder transaction takes `SELECT ... FOR UPDATE` on the device row, the lock `Accounts.issue_session/2` itself takes. The 20 `issue_session` transactions queue behind it; the poll waits for 20 backends with a `tuple` or `transactionid` lock wait on a `FOR UPDATE` statement.
+  - Registration scenario (20 tasks) and device-claim scenario (2 tasks): the test setup creates a temporary `BEFORE INSERT` trigger on `users` or `devices` that takes a shared transaction-level advisory lock (`pg_advisory_xact_lock_shared`); the holder transaction holds the same lock exclusively. The poll waits until all task backends are blocked (`advisory` wait event) inside the `INSERT` statement, then the holder releases. The trigger and function are created by the test only (after the database allowlist check), never by a migration, are dropped in `on_exit`, and are not production behaviour. With no exclusive holder the trigger is a no-op.
+  - Full login path (20 tasks): runs `authenticate` -> `claim_for_user` -> `issue_session` concurrently. The gate is at the device insert (the trigger on `devices`); the later `FOR UPDATE` row-lock contention is exercised separately by the login scenario. This test does not itself prove `FOR UPDATE` overlap.
+  - Limitations: the polling relies on `pg_stat_activity` exposing wait events (same database role in CI, so the backends are visible); the poll has a fixed 15 s deadline with a 10 ms interval and fails the test if not all backends block in time; the triggers exist only as test setup; the overlap proof is database-observable blocking, not the elapsed duration of the operations.
+- New test: 20 concurrent authenticate -> `claim_for_user` -> `issue_session` on one user and device: one live session, every other token revoked, one device row with the right owner. Registration test also asserts a single users row and identical results. The database guard accepts only `pingit_test`, `pingit_concurrency_test` or `POSTGRES_TEST_DB`, and the name must contain `test`.
+- Local result: not re-verified in this revision. An earlier "12 of 12 runs passed" figure belonged to the previous interval-based barrier and is not evidence for the current gate-based design. The test asserts `pool_size >= tasks + 3` and fails fast with a pool-size message otherwise (pool size 44 is used by CI); that behaviour has not been re-run either.
+- CI jobs `dialyzer` and `concurrency` added to `.github/workflows/ci.yml` (own postgres:18 service and `pingit_concurrency_test`, `TEST_DB_POOL_SIZE=44` on that job only).
+
+### LD1 Development-route protection
+- `PingitServerWeb.Plugs.LoopbackOnly` in pipeline `:dev_loopback_only`, applied to `/dev/*` and `/api/docs`, `/api/openapi`. Uses `conn.remote_ip` only (127.0.0.0/8, `::1`, IPv4-mapped 127.x). Others get 404 with the generic `not_found` envelope. Headers are never read.
+- Live check (isolated copy, bound to 0.0.0.0, `dev_routes` enabled): from 127.0.0.1 the four routes returned 200/200/302/200; from the LAN address they returned 404 (also with a spoofed `X-Forwarded-For: 127.0.0.1`), while `/api/health` returned 200 from both.
+- Production: in an isolated copy, `MIX_ENV=prod mix compile` succeeded and the router has no `/dev`, `/api/docs` or `/api/openapi` routes; the router beam has no reference to the plug. Prod without `SECRET_KEY_BASE` refuses to boot.
+- Security note (limitation): `LoopbackOnly` uses `conn.remote_ip`, which assumes Phoenix receives requests directly from the client. A reverse proxy on the same machine makes remote requests arrive from loopback, so the guard is NOT sufficient behind such a proxy. Forwarded headers (`X-Forwarded-For` and similar) are deliberately not trusted and must not be used to work around this. If a proxy is introduced later, the deployment must provide an explicitly trusted access-control boundary for `/dev/*`, `/api/docs` and `/api/openapi`; that is a separate decision.
+
+### Known environment issue: intermittent "lock mismatch" for daisyui/heroicons
+Reproduced on this Windows machine (`mix deps.loadpaths`, MIX_ENV=test: 10 of 30 runs). Cause: `System.cmd("git", ...)` from a fresh BEAM intermittently returns exit status 0 with **empty output** (17 of 40 cold probes), so Mix reads an empty origin/revision and reports a mismatch. Git itself is healthy (HEAD equals the lock, 0 of 1200 shell invocations failed). Not a checkout race. Not expected on Linux CI. Workaround: re-run.
+
+### Not verified
+- GitHub Actions execution of the two new jobs.
+- E1 fresh clone: no Windows Sandbox or VM available from this session.

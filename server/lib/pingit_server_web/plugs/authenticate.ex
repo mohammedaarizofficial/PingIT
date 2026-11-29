@@ -17,6 +17,7 @@ defmodule PingitServerWeb.Plugs.Authenticate do
 
   def init(opts), do: opts
 
+  @spec call(Plug.Conn.t(), term()) :: Plug.Conn.t()
   def call(conn, _opts) do
     with [header] <- get_req_header(conn, "authorization"),
          {:ok, token} <- parse_bearer(header),

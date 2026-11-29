@@ -11,7 +11,8 @@ defmodule PingitServer.MixProject do
       aliases: aliases(),
       deps: deps(),
       compilers: [:phoenix_live_view] ++ Mix.compilers(),
-      listeners: [Phoenix.CodeReloader]
+      listeners: [Phoenix.CodeReloader],
+      dialyzer: dialyzer()
     ]
   end
 
@@ -28,6 +29,15 @@ defmodule PingitServer.MixProject do
   def cli do
     [
       preferred_envs: [precommit: :test]
+    ]
+  end
+
+  # Dialyzer (dev only). The PLT lives in priv/plts (git-ignored) so CI can cache it.
+  defp dialyzer do
+    [
+      plt_local_path: "priv/plts",
+      plt_core_path: "priv/plts",
+      plt_add_apps: [:mix]
     ]
   end
 
@@ -76,7 +86,8 @@ defmodule PingitServer.MixProject do
       {:bandit, "~> 1.5"},
       {:tzdata, "~> 1.2"},
       {:open_api_spex, "~> 3.22"},
-      {:credo, "~> 1.7", only: [:dev, :test], runtime: false}
+      {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
+      {:dialyxir, "1.4.9", only: :dev, runtime: false}
     ]
   end
 

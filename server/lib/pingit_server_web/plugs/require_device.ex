@@ -14,6 +14,7 @@ defmodule PingitServerWeb.Plugs.RequireDevice do
 
   def init(opts), do: opts
 
+  @spec call(Plug.Conn.t(), term()) :: Plug.Conn.t()
   def call(%Plug.Conn{assigns: %{current_token: %{device_id: device_id}}} = conn, _opts)
       when is_binary(device_id) do
     with [header] <- get_req_header(conn, "x-device-id"),

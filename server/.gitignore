@@ -35,3 +35,6 @@ pingit_server-*.tar
 npm-debug.log
 /assets/node_modules/
 
+
+# Dialyzer PLTs (built locally and cached in CI).
+/priv/plts/

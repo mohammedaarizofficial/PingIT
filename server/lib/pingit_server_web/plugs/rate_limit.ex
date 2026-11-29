@@ -35,6 +35,7 @@ defmodule PingitServerWeb.Plugs.RateLimit do
   def init(kind) when kind in [:login, :register], do: kind
 
   @impl true
+  @spec call(Plug.Conn.t(), :login | :register) :: Plug.Conn.t()
   def call(conn, kind) do
     config = Application.get_env(:pingit_server, RateLimiter, [])
     server = Keyword.get(config, :name, RateLimiter)

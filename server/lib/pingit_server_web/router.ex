@@ -75,8 +75,13 @@ defmodule PingitServerWeb.Router do
     # as long as you are also using SSL (which you should anyway).
     import Phoenix.LiveDashboard.Router
 
+    # Dev-only routes accept loopback peers only (M1-C6 LD1), even when PHX_BIND_IP=0.0.0.0.
+    pipeline :dev_loopback_only do
+      plug PingitServerWeb.Plugs.LoopbackOnly
+    end
+
     scope "/dev" do
-      pipe_through :browser
+      pipe_through [:dev_loopback_only, :browser]
 
       live_dashboard "/dashboard", metrics: PingitServerWeb.Telemetry
       forward "/mailbox", Plug.Swoosh.MailboxPreview
@@ -88,7 +93,7 @@ defmodule PingitServerWeb.Router do
     end
 
     scope "/api" do
-      pipe_through :openapi
+      pipe_through [:dev_loopback_only, :openapi]
 
       get "/openapi", OpenApiSpex.Plug.RenderSpec, []
       get "/docs", OpenApiSpex.Plug.SwaggerUI, path: "/api/openapi"

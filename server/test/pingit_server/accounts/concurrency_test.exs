@@ -1,20 +1,46 @@
 defmodule PingitServer.Accounts.ConcurrencyTest do
   # Race-safety tests (module-1-authentication.md sections 5.1 and 7, 15; ARCHITECTURE 12.1).
   #
-  # Concurrency is proven, not assumed. Each contending task:
-  #   1. checks out its own database connection (auto sandbox mode; one connection per process),
-  #   2. reports its PostgreSQL backend pid while it holds an open transaction,
-  #   3. waits at a barrier until every task holds a connection, then all are released together.
-  # The test asserts that all backend pids are distinct, so the tasks really run on separate
-  # connections at the same moment. Only then is the operation under test executed.
+  # What is proven, and how. Each of the N contending tasks:
+  #   1. checks out its own database connection (Repo.checkout, auto sandbox mode),
+  #   2. reports its PostgreSQL backend pid; the test asserts the N pids are distinct,
+  #   3. waits at a barrier and is released together with all the others,
+  #   4. runs the real production operation (Accounts.register_user/1,
+  #      Devices.claim_for_user/2, Accounts.authenticate/2, Accounts.issue_session/2).
   #
-  # These tests run committed data, outside the transactional sandbox, and are excluded from
-  # the default `mix test` run. Run them with:
+  # Simultaneity is proven by the database, not by timing. Before the tasks are released a
+  # test-owned gate is closed, and the test polls pg_stat_activity (with a timeout, no fixed
+  # sleep as synchronisation) until ALL N backends are blocked on that gate
+  # (wait_event_type = 'Lock', running the expected statement). Only then is the gate opened.
+  # At that moment N transactions are provably in flight at once, whatever the scheduler or
+  # the duration of the operations. Two gates are used:
   #
-  #     mix test --only concurrency --warnings-as-errors
+  #   * Row lock (login path): a holder transaction takes SELECT ... FOR UPDATE on the
+  #     device row, the lock Accounts.issue_session/2 itself takes. The N issue_session
+  #     transactions queue behind it.
+  #   * Insert gate (registration and device claim): the winner's insert is short, so there
+  #     is no natural wait. The test creates a BEFORE INSERT trigger on users or devices
+  #     that takes a shared transaction-level advisory lock; a holder transaction holds the
+  #     same lock exclusively. All N inserts block inside the INSERT statement. The trigger
+  #     function and triggers are created by the test only (never in a migration), only
+  #     after the database allowlist check, and dropped in on_exit. While no holder owns the
+  #     exclusive lock the trigger is a no-op, so a leaked trigger could not block anything.
   #
-  # Each test truncates the three tables afterwards. The truncate is refused unless the
-  # configured database name contains "test", so a non-test database is never touched.
+  # Limits: in the full-login test (authenticate, claim, issue_session) the gate covers the
+  # device-claim insert; the later issue_session row-lock contention is proven by the
+  # dedicated login test. Correctness is asserted on the resulting rows, never on timing.
+  #
+  # These tests run against committed data, outside the transactional sandbox, and are
+  # excluded from the default `mix test` run (test_helper.exs). `--only concurrency` was
+  # verified to select them (the CLI include filter overrides the helper's exclusion), so:
+  #
+  #     TEST_DB_POOL_SIZE=44 POSTGRES_TEST_DB=pingit_concurrency_test \
+  #       mix test --only concurrency --warnings-as-errors
+  #
+  # The pool must hold every task's connection plus the gate holder and the poller, hence
+  # TEST_DB_POOL_SIZE (see config/test.exs); a smaller pool fails immediately with a clear
+  # message. The setup and on_exit refuse to run unless the database passes the exact
+  # allowlist in PingitServer.TestDatabase, before any TRUNCATE or DDL.
   use ExUnit.Case, async: false
 
   @moduletag :concurrency
@@ -25,22 +51,22 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
   alias PingitServer.Devices
   alias PingitServer.Devices.Device
   alias PingitServer.Repo
+  alias PingitServer.TestDatabase
 
   import Ecto.Query, only: [from: 2]
 
   @tasks 20
   @password "correct horse battery"
+  @gate_key 7_410_117
+  @poll_timeout_ms 15_000
 
   setup do
-    database = Repo.config()[:database]
-
-    unless String.contains?(to_string(database), "test") do
-      raise "refusing to run concurrency tests against non-test database #{inspect(database)}"
-    end
-
+    assert_test_database!()
     Sandbox.mode(Repo, :auto)
 
     on_exit(fn ->
+      assert_test_database!()
+      drop_gate!()
       Repo.query!("TRUNCATE user_tokens, devices, users CASCADE")
       Sandbox.mode(Repo, :manual)
     end)
@@ -48,43 +74,159 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     :ok
   end
 
-  # Runs `fun.(index)` in `n` tasks, each on its own connection, released simultaneously.
-  # Returns the list of results in index order.
-  defp run_at_once(n, fun) do
+  defp assert_test_database!, do: TestDatabase.assert_allowed!(Repo.config()[:database])
+
+  defp install_gate!(table) when table in [:users, :devices] do
+    assert_test_database!()
+
+    Repo.query!("""
+    CREATE OR REPLACE FUNCTION pingit_concurrency_gate() RETURNS trigger AS $$
+    BEGIN
+      PERFORM pg_advisory_xact_lock_shared(#{@gate_key});
+      RETURN NEW;
+    END;
+    $$ LANGUAGE plpgsql
+    """)
+
+    Repo.query!("DROP TRIGGER IF EXISTS pingit_concurrency_gate ON #{table}")
+
+    Repo.query!("""
+    CREATE TRIGGER pingit_concurrency_gate BEFORE INSERT ON #{table}
+    FOR EACH ROW EXECUTE FUNCTION pingit_concurrency_gate()
+    """)
+  end
+
+  defp drop_gate! do
+    assert_test_database!()
+    Repo.query!("DROP TRIGGER IF EXISTS pingit_concurrency_gate ON users")
+    Repo.query!("DROP TRIGGER IF EXISTS pingit_concurrency_gate ON devices")
+    Repo.query!("DROP FUNCTION IF EXISTS pingit_concurrency_gate()")
+  end
+
+  # Starts a transaction that takes `sql` (a lock) and keeps it until told to release.
+  defp start_holder(sql, params) do
     parent = self()
 
-    tasks = for i <- 1..n, do: Task.async(fn -> hold_then_run(parent, i, fun) end)
+    task =
+      Task.async(fn ->
+        Repo.transaction(
+          fn ->
+            Repo.query!(sql, params)
+            send(parent, {:holding, self()})
 
-    holders =
+            receive do
+              :release -> :ok
+            after
+              120_000 -> raise "gate holder was never released"
+            end
+          end,
+          timeout: 150_000
+        )
+      end)
+
+    assert_receive {:holding, _pid}, 30_000
+    task
+  end
+
+  # Returns {holder_task, blocked_wait_events, statement_pattern}.
+  defp close_gate({:insert_gate, table}) do
+    install_gate!(table)
+    holder = start_holder("SELECT pg_advisory_xact_lock($1)", [@gate_key])
+    {holder, ["advisory"], ~s(%INSERT INTO "#{table}"%)}
+  end
+
+  defp close_gate({:row_lock, device_id}) do
+    {:ok, uuid} = Ecto.UUID.dump(device_id)
+    holder = start_holder("SELECT 1 FROM devices WHERE id = $1 FOR UPDATE", [uuid])
+    {holder, ["tuple", "transactionid"], "%FOR UPDATE%"}
+  end
+
+  defp open_gate(holder) do
+    send(holder.pid, :release)
+    assert {:ok, :ok} = Task.await(holder, 30_000)
+  end
+
+  # Polls until every backend is blocked on a lock running the expected statement.
+  defp await_all_blocked(backends, wait_events, pattern) do
+    deadline = System.monotonic_time(:millisecond) + @poll_timeout_ms
+    poll_blocked(backends, wait_events, pattern, deadline)
+  end
+
+  defp poll_blocked(backends, wait_events, pattern, deadline) do
+    %{rows: rows} =
+      Repo.query!(
+        """
+        SELECT wait_event FROM pg_stat_activity
+        WHERE pid = ANY($1) AND wait_event_type = 'Lock' AND query LIKE $2
+        """,
+        [backends, pattern]
+      )
+
+    blocked = Enum.count(rows, fn [event] -> event in wait_events end)
+
+    cond do
+      blocked == length(backends) ->
+        :ok
+
+      System.monotonic_time(:millisecond) > deadline ->
+        flunk("only #{blocked} of #{length(backends)} backends blocked on the gate in time")
+
+      true ->
+        :timer.sleep(10)
+        poll_blocked(backends, wait_events, pattern, deadline)
+    end
+  end
+
+  # Runs `fun.(index)` in `n` tasks, each on its own connection, released together while
+  # `gate` is closed. Returns the results in index order after asserting distinct
+  # connections and that all n backends were simultaneously blocked on the gate.
+  defp run_at_once(n, gate, fun) do
+    pool_size = Repo.config()[:pool_size]
+
+    assert pool_size >= n + 3,
+           "pool_size #{pool_size} is below #{n + 3}; run with TEST_DB_POOL_SIZE=#{n * 2 + 4}"
+
+    {holder, wait_events, pattern} = close_gate(gate)
+
+    parent = self()
+    tasks = for i <- 1..n, do: Task.async(fn -> checkout_wait_run(parent, i, fun) end)
+
+    ready =
       for _ <- 1..n do
-        assert_receive {:holding, _index, backend, task_pid}, 30_000
+        assert_receive {:ready, _index, backend, task_pid}, 30_000
         {backend, task_pid}
       end
 
-    backends = Enum.map(holders, &elem(&1, 0))
+    backends = Enum.map(ready, &elem(&1, 0))
 
     assert length(Enum.uniq(backends)) == n,
            "expected #{n} distinct database connections, got #{length(Enum.uniq(backends))}"
 
-    Enum.each(holders, fn {_backend, task_pid} -> send(task_pid, :release) end)
+    Enum.each(ready, fn {_backend, task_pid} -> send(task_pid, :go) end)
 
-    Task.await_many(tasks, 60_000)
+    await_all_blocked(backends, wait_events, pattern)
+    open_gate(holder)
+
+    outcomes = Task.await_many(tasks, 60_000)
+
+    assert outcomes |> Enum.map(& &1.backend) |> Enum.sort() == Enum.sort(backends)
+
+    Enum.map(outcomes, & &1.result)
   end
 
-  defp hold_then_run(parent, index, fun) do
-    Repo.transaction(fn -> hold_connection(parent, index) end)
-    fun.(index)
-  end
+  defp checkout_wait_run(parent, index, fun) do
+    Repo.checkout(fn ->
+      %{rows: [[backend]]} = Repo.query!("SELECT pg_backend_pid()")
+      send(parent, {:ready, index, backend, self()})
 
-  defp hold_connection(parent, index) do
-    %{rows: [[backend]]} = Repo.query!("SELECT pg_backend_pid()")
-    send(parent, {:holding, index, backend, self()})
+      receive do
+        :go -> :ok
+      after
+        60_000 -> raise "start barrier timed out"
+      end
 
-    receive do
-      :release -> :ok
-    after
-      60_000 -> raise "release barrier timed out"
-    end
+      %{backend: backend, result: fun.(index)}
+    end)
   end
 
   defp register!(email) do
@@ -115,7 +257,10 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     user = register!("race.login#{System.unique_integer([:positive])}@example.com")
     {:ok, device} = Devices.claim_for_user(user, device_params(Ecto.UUID.generate()))
 
-    results = run_at_once(@tasks, fn _i -> Accounts.issue_session(user, device) end)
+    results =
+      run_at_once(@tasks, {:row_lock, device.id}, fn _i ->
+        Accounts.issue_session(user, device)
+      end)
 
     assert Enum.all?(results, &match?({:ok, _}, &1))
 
@@ -134,7 +279,7 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     base = "race.register#{System.unique_integer([:positive])}"
 
     results =
-      run_at_once(@tasks, fn i ->
+      run_at_once(@tasks, {:insert_gate, :users}, fn i ->
         # Vary the letter case and whitespace: normalisation plus the citext index must converge.
         email =
           if rem(i, 2) == 0,
@@ -152,8 +297,42 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
 
     assert Enum.all?(results, &(&1 == {:ok, :accepted}))
 
+    assert results |> Enum.uniq() |> length() == 1
+
     assert Repo.aggregate(from(u in User, where: u.email == ^(base <> "@example.com")), :count) ==
              1
+
+    assert Repo.aggregate(User, :count) == 1
+  end
+
+  test "20 simultaneous full logins on one device leave one owner and one live session" do
+    email = "race.full#{System.unique_integer([:positive])}@example.com"
+    user = register!(email)
+    device_id = Ecto.UUID.generate()
+
+    results =
+      run_at_once(@tasks, {:insert_gate, :devices}, fn _i ->
+        with {:ok, authenticated} <- Accounts.authenticate(email, @password),
+             {:ok, device} <- Devices.claim_for_user(authenticated, device_params(device_id)) do
+          Accounts.issue_session(authenticated, device)
+        end
+      end)
+
+    assert Enum.all?(results, &match?({:ok, %{token: _}}, &1))
+
+    assert results |> Enum.map(fn {:ok, %{token: token}} -> token end) |> Enum.uniq() |> length() ==
+             @tasks
+
+    tokens = Repo.all(from(t in UserToken, where: t.device_id == ^device_id))
+    assert length(tokens) == @tasks
+
+    {live, others} = Enum.split_with(tokens, &(&1.context == "session" and is_nil(&1.revoked_at)))
+    assert length(live) == 1
+    assert Enum.all?(others, &(not is_nil(&1.revoked_at)))
+
+    assert Repo.aggregate(from(d in Device, where: d.id == ^device_id), :count) == 1
+    assert %Device{user_id: owner_id} = Repo.get!(Device, device_id)
+    assert owner_id == user.id
   end
 
   test "simultaneous claims of one new device id by two users leave exactly one owner" do
@@ -164,7 +343,7 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     device_id = Ecto.UUID.generate()
 
     results =
-      run_at_once(2, fn i ->
+      run_at_once(2, {:insert_gate, :devices}, fn i ->
         owner = Enum.at(owners, i - 1)
         Devices.claim_for_user(owner, device_params(device_id))
       end)

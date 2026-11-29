@@ -84,6 +84,121 @@ jobs:
       - name: Check OpenAPI export is up to date
         run: mix openapi.export --check
 
+  dialyzer:
+    name: Dialyzer (Elixir / Phoenix)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: server
+
+    env:
+      MIX_ENV: dev
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Elixir and Erlang/OTP
+        id: beam
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.5"
+          otp-version: "29.1"
+          version-type: strict
+
+      - name: Print runner and runtime versions
+        run: |
+          echo "nproc: $(nproc)"
+          elixir --version
+          erl -noshell -eval 'io:format("OTP ~s~n", [erlang:system_info(otp_release)]), halt().'
+
+      - name: Cache dependencies, build and PLTs
+        uses: actions/cache@v4
+        with:
+          path: |
+            server/deps
+            server/_build
+            server/priv/plts
+          key: dialyzer-${{ runner.os }}-otp${{ steps.beam.outputs.otp-version }}-elixir${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('server/mix.lock') }}
+
+      - name: Install dependencies
+        run: mix deps.get --check-locked
+
+      - name: Compile
+        run: mix compile
+
+      # dialyxir 1.4.9 exits non-zero when it reports warnings (the old
+      # --halt-exit-status flag is now a no-op), so no extra flag is needed.
+      - name: Dialyzer
+        run: mix dialyzer
+
+  concurrency:
+    name: Concurrency tests (Elixir / Phoenix)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: server
+
+    # Dedicated database server and database. The ordinary test database is never used here.
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci-only-concurrency-password
+          POSTGRES_DB: pingit_concurrency_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ci-only-concurrency-password
+      POSTGRES_HOST: localhost
+      POSTGRES_PORT: 5432
+      POSTGRES_TEST_DB: pingit_concurrency_test
+      # 20 tasks hold a connection each, plus headroom. Applies to this job only.
+      TEST_DB_POOL_SIZE: 44
+      MIX_ENV: test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Elixir and Erlang/OTP
+        id: beam
+        uses: erlef/setup-beam@v1
+        with:
+          elixir-version: "1.20.5"
+          otp-version: "29.1"
+          version-type: strict
+
+      - name: Print runner and runtime versions
+        run: |
+          echo "nproc: $(nproc)"
+          elixir --version
+          erl -noshell -eval 'io:format("OTP ~s~n", [erlang:system_info(otp_release)]), halt().'
+
+      - name: Cache dependencies and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            server/deps
+            server/_build
+          key: concurrency-${{ runner.os }}-otp${{ steps.beam.outputs.otp-version }}-elixir${{ steps.beam.outputs.elixir-version }}-${{ hashFiles('server/mix.lock') }}
+
+      - name: Install dependencies
+        run: mix deps.get --check-locked
+
+      # `--only concurrency` selects the tests: the CLI include filter overrides the
+      # exclusion in test/test_helper.exs. Default `mix test` still excludes them.
+      - name: Run concurrency tests
+        run: mix test --only concurrency --warnings-as-errors
+
   mobile:
     name: Mobile (Expo / TypeScript)
     runs-on: ubuntu-latest

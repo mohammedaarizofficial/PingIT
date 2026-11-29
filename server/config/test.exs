@@ -5,7 +5,13 @@ import Config
 # environment (config/runtime.exs).
 config :pingit_server, PingitServer.Repo,
   pool: Ecto.Adapters.SQL.Sandbox,
-  pool_size: System.schedulers_online() * 2,
+  # TEST_DB_POOL_SIZE is set only by the CI concurrency job (20 tasks plus headroom).
+  # Unset, the pool size is unchanged for ordinary tests.
+  pool_size:
+    (case System.get_env("TEST_DB_POOL_SIZE") do
+       nil -> System.schedulers_online() * 2
+       value -> String.to_integer(value)
+     end),
   # Same as dev: SQL query logs carry bound parameters (emails, password hashes),
   # which Phoenix filter_parameters does not redact. Other logging is unchanged.
   log: false

@@ -29,6 +29,8 @@ defmodule PingitServer.Accounts.UserToken do
     timestamps(updated_at: false)
   end
 
+  @type t :: %__MODULE__{}
+
   @doc """
   Trusted, server-side writes only. Tokens are issued by `PingitServer.Accounts`,
   never from request params.

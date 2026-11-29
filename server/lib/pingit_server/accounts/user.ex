@@ -37,6 +37,8 @@ defmodule PingitServer.Accounts.User do
     timestamps()
   end
 
+  @type t :: %__MODULE__{}
+
   @doc """
   Untrusted registration input. Casts only `email`, `password`, `display_name`,
   `timezone` and `locale`. Any other key in the params is ignored.
