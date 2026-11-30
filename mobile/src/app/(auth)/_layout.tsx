@@ -1,23 +1,51 @@
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
+import { Pressable, StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { colors, typography } from '../../theme';
+import { Icon } from '../../components/ui';
+import { colors, sizes, spacing } from '../../theme';
 
-export default function AuthLayout() {
+function BackButton() {
   const { t } = useTranslation();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={t('auth.back')}
+      onPress={() => (router.canGoBack() ? router.back() : router.replace('/profile'))}
+      style={styles.back}
+    >
+      <Icon name="back" size={sizes.icon} color={colors.textPrimary} />
+    </Pressable>
+  );
+}
+
+// No header title: the screens carry no large headings, only a back control.
+export default function AuthLayout() {
   return (
     <Stack
       screenOptions={{
         headerShown: true,
+        title: '',
+        headerTitle: '',
+        headerLeft: () => <BackButton />,
         headerStyle: { backgroundColor: colors.background },
         headerTintColor: colors.textPrimary,
-        headerTitleStyle: { fontWeight: typography.heading.fontWeight },
         headerShadowVisible: false,
         contentStyle: { backgroundColor: colors.background },
       }}
     >
-      <Stack.Screen name="login" options={{ title: t('auth.login.title') }} />
-      <Stack.Screen name="register" options={{ title: t('auth.register.title') }} />
+      <Stack.Screen name="login" />
+      <Stack.Screen name="register" />
     </Stack>
   );
 }
+
+const styles = StyleSheet.create({
+  back: {
+    minWidth: sizes.touchTarget,
+    minHeight: sizes.touchTarget,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginStart: -spacing.sm,
+  },
+});

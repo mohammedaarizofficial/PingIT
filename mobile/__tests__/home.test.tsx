@@ -47,11 +47,15 @@ describe('HomeScreen', () => {
     expect(screen.getByText(/Nov 28 · 08:00$/)).toBeTruthy();
   });
 
-  it('shows the category with its label', async () => {
+  it('shows no category on the cards', async () => {
     await render(<HomeScreen />, { wrapper: Providers });
-    expect(screen.getAllByText('Category: Shopping')).toHaveLength(2);
-    expect(screen.getAllByText('Category: Personal')).toHaveLength(3);
-    expect(screen.getAllByText('Category: Work')).toHaveLength(1);
+    expect(screen.queryByText(/Category/)).toBeNull();
+    for (const name of ['Shopping', 'Work', 'Personal']) {
+      expect(screen.queryByText(new RegExp(name))).toBeNull();
+    }
+    expect(screen.queryByTestId('icon-shopping', { includeHiddenElements: true })).toBeNull();
+    expect(screen.queryByTestId('icon-work', { includeHiddenElements: true })).toBeNull();
+    expect(screen.queryByTestId('icon-personal', { includeHiddenElements: true })).toBeNull();
   });
 
   it('styles the completed reminder differently from pending ones', async () => {
@@ -88,8 +92,6 @@ describe('HomeScreen', () => {
     expect(headers[headers.length - 1]).toBe('No date');
     const titles = screen.getAllByRole('checkbox').map((el) => el.props.accessibilityLabel);
     expect(titles[titles.length - 1]).toBe('Someday');
-    // A reminder without a category shows no category line (3 Personal + 2 Shopping + 1 Work stay).
-    expect(screen.getAllByText(/^Category: /)).toHaveLength(6);
   });
 
   it('keeps the dev link in development', async () => {

@@ -1,8 +1,7 @@
 import { router } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountServiceNotConnectedError, register } from '../../auth/accountService';
 import {
@@ -13,20 +12,21 @@ import {
   validateNewPassword,
 } from '../../auth/validation';
 import { Button, Input, Text } from '../../components/ui';
-import { colors, sizes, spacing } from '../../theme';
+import { sizes } from '../../theme';
+import { AuthFormLayout } from './AuthFormLayout';
 import { PasswordField } from './PasswordField';
 
 type Errors = { displayName?: string; email?: string; password?: string; confirm?: string };
 
 export default function RegisterScreen() {
   const { t } = useTranslation();
-  const insets = useSafeAreaInsets();
 
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [errors, setErrors] = useState<Errors>({});
   const [status, setStatus] = useState<{ kind: 'error' | 'success'; text: string } | undefined>();
   const [submitting, setSubmitting] = useState(false);
@@ -86,11 +86,7 @@ export default function RegisterScreen() {
   };
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[styles.content, { paddingBottom: spacing.xl + insets.bottom }]}
-      keyboardShouldPersistTaps="handled"
-    >
+    <AuthFormLayout>
       <Input
         label={t('auth.fields.displayName')}
         value={displayName}
@@ -128,9 +124,8 @@ export default function RegisterScreen() {
         error={errors.confirm}
         autoComplete="new-password"
         textContentType="newPassword"
-        visible={showPassword}
-        onToggleVisible={() => setShowPassword((v) => !v)}
-        hideToggle
+        visible={showConfirm}
+        onToggleVisible={() => setShowConfirm((v) => !v)}
       />
 
       {status && (
@@ -148,12 +143,10 @@ export default function RegisterScreen() {
       <Pressable accessibilityRole="link" onPress={() => router.replace('/login')} style={styles.link}>
         <Text tone="accent">{t('auth.register.haveAccount')}</Text>
       </Pressable>
-    </ScrollView>
+    </AuthFormLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.xl, gap: spacing.md },
   link: { minHeight: sizes.touchTarget, justifyContent: 'center', alignItems: 'center' },
 });

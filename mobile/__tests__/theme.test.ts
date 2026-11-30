@@ -26,7 +26,7 @@ function sourceFiles(dir: string): string[] {
 
 describe('design tokens', () => {
   it('matches the specified palette', () => {
-    expect(colors.background).toBe('#0B0D10');
+    expect(colors.background).toBe('#000000');
     expect(colors.surface).toBe('#15191F');
     expect(colors.textPrimary).toBe('#F5F5F5');
     expect(colors.textSecondary).toBe('#9298A3');

@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 
+import { StyleSheet } from 'react-native';
 import { AccountServiceNotConnectedError, login, register } from '../src/auth/accountService';
 import LoginScreen from '../src/features/auth/LoginScreen';
 import RegisterScreen from '../src/features/auth/RegisterScreen';
@@ -228,12 +229,64 @@ describe('RegisterScreen', () => {
     await waitFor(() => expect(screen.queryByTestId('loading-indicator')).toBeNull());
   });
 
-  it('toggles visibility for both password fields and links back to Login', async () => {
+  it('toggles each password field independently and links back to Login', async () => {
     await render(<RegisterScreen />, { wrapper: Providers });
-    await fireEvent.press(screen.getByRole('button', { name: 'Show password' }));
+    const toggles = screen.getAllByRole('button', { name: 'Show password' });
+    expect(toggles).toHaveLength(2); // password and confirm password
+    await fireEvent.press(toggles[0]);
     expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(false);
+    expect(screen.getByLabelText('Confirm password').props.secureTextEntry).toBe(true);
+    await fireEvent.press(screen.getByRole('button', { name: 'Show password' })); // the confirm field's
     expect(screen.getByLabelText('Confirm password').props.secureTextEntry).toBe(false);
+    expect(screen.getAllByRole('button', { name: 'Hide password' })).toHaveLength(2);
     await fireEvent.press(screen.getByText('Already have an account? Log in'));
     expect(mockReplace).toHaveBeenCalledWith('/login');
+  });
+
+  it('puts the eye toggle inside each password input row, within the border', async () => {
+    await render(<RegisterScreen />, { wrapper: Providers });
+    for (const label of ['Password', 'Confirm password']) {
+      const row = screen.getByLabelText(label).parent!;
+      expect(row.props.testID).toBe('input-row');
+      expect(StyleSheet.flatten(row.props.style)).toMatchObject({ flexDirection: 'row', borderWidth: 1 });
+      const toggle = within(row).getByRole('button', { name: 'Show password' });
+      expect(StyleSheet.flatten(toggle.props.style)).toMatchObject({ width: 44, height: 44 });
+      expect(within(row).getByTestId('icon-eye', { includeHiddenElements: true })).toBeTruthy();
+    }
+  });
+
+  it('keeps the error text below the field, outside the input row', async () => {
+    await render(<RegisterScreen />, { wrapper: Providers });
+    await fireEvent.press(screen.getByRole('button', { name: 'Create account' }));
+    const row = screen.getByLabelText('Password').parent!;
+    const error = screen.getByText('Enter your password.');
+    expect(within(row).queryByText('Enter your password.')).toBeNull();
+    expect(error).toBeTruthy();
+  });
+
+  it('puts the eye toggle inside the login password row too', async () => {
+    await render(<LoginScreen />, { wrapper: Providers });
+    const row = screen.getByLabelText('Password').parent!;
+    expect(within(row).getByRole('button', { name: 'Show password' })).toBeTruthy();
+    expect(screen.getAllByRole('button', { name: 'Show password' })).toHaveLength(1);
+  });
+});
+
+describe('auth form layout', () => {
+  it.each([
+    ['Login', LoginScreen, 'Log in'],
+    ['Register', RegisterScreen, 'Create account'],
+  ])('%s is centred, keyboard-aware, scrollable and has no heading', async (_name, Screen, submit) => {
+    await render(<Screen />, { wrapper: Providers });
+    expect(screen.getByTestId('auth-kav')).toBeTruthy();
+    const scroll = screen.getByTestId('auth-scroll');
+    expect(scroll.props.keyboardShouldPersistTaps).toBe('handled');
+    const content = StyleSheet.flatten(scroll.props.contentContainerStyle);
+    expect(content).toMatchObject({ flexGrow: 1, justifyContent: 'center' });
+    expect(content.paddingBottom).toBeGreaterThanOrEqual(34); // the safe-area inset is included
+    // The submit button is inside the scroll area, so it can scroll above the keyboard.
+    expect(within(scroll).getByRole('button', { name: submit })).toBeTruthy();
+    // No large title: no header element at all.
+    expect(screen.queryAllByRole('header')).toHaveLength(0);
   });
 });

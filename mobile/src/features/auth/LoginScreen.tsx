@@ -1,19 +1,18 @@
 import { router } from 'expo-router';
 import { useRef, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { AccountServiceNotConnectedError, login } from '../../auth/accountService';
 import { useAuth } from '../../auth/AuthProvider';
 import { validateEmail, validateLoginPassword } from '../../auth/validation';
 import { Button, Input, Text } from '../../components/ui';
-import { colors, sizes, spacing } from '../../theme';
+import { sizes } from '../../theme';
+import { AuthFormLayout } from './AuthFormLayout';
 import { PasswordField } from './PasswordField';
 
 export default function LoginScreen() {
   const { t } = useTranslation();
-  const insets = useSafeAreaInsets();
   const { signIn } = useAuth();
 
   const [email, setEmail] = useState('');
@@ -59,11 +58,7 @@ export default function LoginScreen() {
   };
 
   return (
-    <ScrollView
-      style={styles.container}
-      contentContainerStyle={[styles.content, { paddingBottom: spacing.xl + insets.bottom }]}
-      keyboardShouldPersistTaps="handled"
-    >
+    <AuthFormLayout>
       <Input
         label={t('auth.fields.email')}
         value={email}
@@ -101,12 +96,10 @@ export default function LoginScreen() {
       >
         <Text tone="accent">{t('auth.login.noAccount')}</Text>
       </Pressable>
-    </ScrollView>
+    </AuthFormLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.background },
-  content: { padding: spacing.xl, gap: spacing.md },
   link: { minHeight: sizes.touchTarget, justifyContent: 'center', alignItems: 'center' },
 });

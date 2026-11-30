@@ -97,7 +97,10 @@ export default function ProfileScreen() {
   return (
     <ScrollView
       style={styles.container}
-      contentContainerStyle={[styles.content, { paddingBottom: spacing.xl + insets.bottom }]}
+      contentContainerStyle={[
+        styles.content,
+        { paddingTop: spacing.xl + insets.top, paddingBottom: spacing.xl + insets.bottom },
+      ]}
     >
       {body}
     </ScrollView>

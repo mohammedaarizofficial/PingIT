@@ -12,6 +12,10 @@ type RemindersContextValue = {
   reminders: readonly Reminder[];
   addReminder: (draft: ReminderDraft) => void;
   toggleCompleted: (id: string) => void;
+  /** Idempotent: completing an already-completed reminder changes nothing. */
+  completeReminder: (id: string) => void;
+  /** Local state only. Does NOT persist to any backend. */
+  deleteReminder: (id: string) => void;
 };
 
 const RemindersContext = createContext<RemindersContextValue | null>(null);
@@ -43,9 +47,23 @@ export function RemindersProvider({
     setReminders((current) => current.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r)));
   }, []);
 
+  const completeReminder = useCallback((id: string) => {
+    setReminders((current) => {
+      const target = current.find((r) => r.id === id);
+      if (!target || target.completed) return current; // same reference: no state change
+      return current.map((r) => (r.id === id ? { ...r, completed: true } : r));
+    });
+  }, []);
+
+  const deleteReminder = useCallback((id: string) => {
+    setReminders((current) =>
+      current.some((r) => r.id === id) ? current.filter((r) => r.id !== id) : current,
+    );
+  }, []);
+
   const value = useMemo(
-    () => ({ reminders, addReminder, toggleCompleted }),
-    [reminders, addReminder, toggleCompleted],
+    () => ({ reminders, addReminder, toggleCompleted, completeReminder, deleteReminder }),
+    [reminders, addReminder, toggleCompleted, completeReminder, deleteReminder],
   );
   return <RemindersContext.Provider value={value}>{children}</RemindersContext.Provider>;
 }

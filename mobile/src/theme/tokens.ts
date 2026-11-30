@@ -4,7 +4,7 @@
  */
 export const colors = {
   // Specified palette
-  background: '#0B0D10',
+  background: '#000000',
   surface: '#15191F',
   textPrimary: '#F5F5F5',
   textSecondary: '#9298A3',
@@ -17,6 +17,10 @@ export const colors = {
   // Recording only: the Record tab button and recording-related states. Nothing else is red.
   recording: '#E53935',
   onRecording: '#FFFFFF',
+  // Swipe reveal only: complete (green) and delete request (red). Separate from `recording`.
+  success: '#2E9E5B',
+  delete: '#E53935',
+  onReveal: '#FFFFFF',
 } as const;
 
 export const spacing = {

@@ -7,7 +7,12 @@
     "reminders": "Reminders",
     "household": "Household",
     "profile": "Profile",
-    "record": "Record"
+    "record": "Record",
+    "recordHint": "Opens the Record screen. Hold to start recording.",
+    "keyboard": "Keyboard",
+    "confirm": "Confirm",
+    "finishRecording": "Finish recording",
+    "typeInstead": "Type instead"
   },
   "home": {
     "title": "Home",
@@ -32,6 +37,25 @@
     "dayHeader": {
       "today": "Today · {{date}}",
       "tomorrow": "Tomorrow · {{date}}"
+    },
+    "search": {
+      "label": "Search reminders",
+      "placeholder": "Search reminders",
+      "clear": "Clear search",
+      "noResults": {
+        "title": "No matching reminders",
+        "message": "Nothing matches \"{{query}}\"."
+      }
+    },
+    "swipe": {
+      "complete": "Mark as completed",
+      "delete": "Delete reminder"
+    },
+    "delete": {
+      "title": "Delete reminder",
+      "message": "Are you sure you want to delete '{{title}}'?",
+      "cancel": "Cancel",
+      "confirm": "Delete"
     }
   },
   "reminders": {
@@ -84,19 +108,20 @@
   },
   "record": {
     "title": "Record",
-    "demo": {
-      "title": "Demo mode",
-      "message": "Voice capture is simulated. Nothing is recorded or sent. Typed reminders use a demo parser, not AI."
-    },
     "voice": {
       "start": "Start recording",
       "stop": "Stop",
-      "idleHint": "Tap the button to start a simulated recording.",
-      "recording": "Recording (simulated)",
+      "idleHint": "Hold the button to speak",
+      "recording": "Recording",
       "elapsedLabel": "Elapsed time {{time}}",
       "processing": "Interpreting…",
-      "transcriptLabel": "Simulated transcript",
-      "transcript": "Remind me to get milk when I visit the grocery store."
+      "transcriptLabel": "Transcript",
+      "transcript": "Remind me to get milk when I visit the grocery store.",
+      "listening": "Listening...",
+      "stopRecording": "Stop recording",
+      "hint": "Hold to speak, or double-tap to start and stop",
+      "micDenied": "Microphone access is off. Turn it on in Settings to record.",
+      "micUnavailable": "The microphone could not be started. Try again."
     },
     "preview": {
       "heading": "Preview",
@@ -104,8 +129,8 @@
       "triggerLabel": "Trigger",
       "voiceTitle": "Get milk",
       "voiceTrigger": "When I visit a grocery store",
-      "locationNote": "Location trigger: not active in this demo.",
-      "textDescription": "Typed reminder (demo parser)",
+      "locationNote": "Location trigger: not active yet.",
+      "textDescription": "Typed reminder",
       "save": "Save",
       "discard": "Discard"
     },
@@ -116,7 +141,7 @@
       "errorEmpty": "Enter a reminder first."
     },
     "saved": {
-      "title": "Reminder saved (demo)",
+      "title": "Reminder saved",
       "another": "Record another",
       "viewHome": "View on Home"
     }
@@ -156,6 +181,7 @@
       "submit": "Create account",
       "haveAccount": "Already have an account? Log in",
       "success": "If these details are valid, you can now sign in."
-    }
+    },
+    "back": "Back"
   }
 }

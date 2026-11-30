@@ -23,7 +23,13 @@
       "expo-localization",
       "expo-secure-store",
       "expo-asset",
-      "expo-font"
+      "expo-font",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "PingIT uses the microphone while you hold the mic button to record a reminder."
+        }
+      ]
     ],
     "scheme": "pingit"
   }

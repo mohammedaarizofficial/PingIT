@@ -3,10 +3,12 @@ import { render, screen } from '@testing-library/react-native';
 import fs from 'fs';
 import path from 'path';
 
-import { ICON_GLYPHS, Icon, type IconName } from '../src/components/ui';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
+
+import { ICON_GLYPHS, Icon, MATERIAL_ICON_GLYPHS, type IconName } from '../src/components/ui';
 import { sizes } from '../src/theme';
 
-const names = Object.keys(ICON_GLYPHS) as IconName[];
+const names = Object.keys(ICON_GLYPHS) as (keyof typeof ICON_GLYPHS)[];
 
 describe('Icon', () => {
   it.each(names)('renders %s with its Ionicons outline glyph', async (name) => {
@@ -26,9 +28,12 @@ describe('Icon', () => {
     expect(screen.queryByTestId(`icon-${name}`)).toBeNull(); // not in the accessibility tree
   });
 
-  it('uses the outline family (except the filled completed check)', () => {
+  // Changed from "except completed": these glyphs have no outline variant in Ionicons.
+  const NON_OUTLINE = ['completed', 'clear', 'check', 'back'];
+
+  it('uses the outline family (except the glyphs that have no outline variant)', () => {
     for (const [name, glyph] of Object.entries(ICON_GLYPHS)) {
-      if (name === 'completed') continue;
+      if (NON_OUTLINE.includes(name)) continue;
       expect(glyph).toMatch(/-outline$/);
     }
   });
@@ -39,6 +44,17 @@ describe('Icon', () => {
       fontSize: sizes.iconSmall,
       color: '#123456',
     });
+  });
+});
+
+describe('keyboard icon', () => {
+  it('uses the outline keyboard glyph (Ionicons has none) and is hidden from accessibility', async () => {
+    await render(<Icon name={'keyboard' satisfies IconName} />);
+    const icon = screen.getByTestId('icon-keyboard', { includeHiddenElements: true });
+    const glyph = MaterialCommunityIcons.glyphMap[MATERIAL_ICON_GLYPHS.keyboard] as number;
+    expect([icon.props.children].flat()[0]).toBe(String.fromCodePoint(glyph));
+    expect(icon.props.accessible).toBe(false);
+    expect(icon.props.accessibilityElementsHidden).toBe(true);
   });
 });
 

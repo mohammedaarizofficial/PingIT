@@ -8,7 +8,7 @@ import { Text } from './Text';
 export type ButtonProps = {
   label: string;
   onPress?: () => void;
-  variant?: 'primary' | 'secondary' | 'recording';
+  variant?: 'primary' | 'secondary' | 'recording' | 'danger';
   disabled?: boolean;
   loading?: boolean;
   /** Optional leading icon (hidden from accessibility; the label names the button). */
@@ -29,7 +29,14 @@ export function Button({
   const primary = variant === 'primary';
   const recording = variant === 'recording';
   const filled = primary || recording;
-  const labelColor = recording ? colors.onRecording : primary ? colors.onAccent : colors.textPrimary;
+  const danger = variant === 'danger';
+  const labelColor = recording
+    ? colors.onRecording
+    : primary
+      ? colors.onAccent
+      : danger
+        ? colors.danger
+        : colors.textPrimary;
 
   return (
     <Pressable
@@ -41,7 +48,7 @@ export function Button({
       onPress={inactive ? undefined : onPress}
       style={({ pressed }) => [
         styles.base,
-        primary ? styles.primary : recording ? styles.recording : styles.secondary,
+        primary ? styles.primary : recording ? styles.recording : danger ? styles.danger : styles.secondary,
         pressed && { opacity: motion.pressedOpacity },
         inactive && { opacity: motion.disabledOpacity },
       ]}
@@ -76,6 +83,11 @@ const styles = StyleSheet.create({
   },
   primary: { backgroundColor: colors.accent },
   recording: { backgroundColor: colors.recording },
+  danger: {
+    backgroundColor: colors.surface,
+    borderWidth: borders.width,
+    borderColor: colors.danger,
+  },
   secondary: {
     backgroundColor: colors.surface,
     borderWidth: borders.width,

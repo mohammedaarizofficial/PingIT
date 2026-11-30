@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { RecordingProvider } from '../../src/features/record/RecordingProvider';
 import { RemindersProvider } from '../../src/features/reminders/RemindersProvider';
 import type { Reminder } from '../../src/types/reminders';
 
@@ -18,7 +19,9 @@ export function Providers({
 }) {
   return (
     <SafeAreaProvider initialMetrics={metrics}>
-      <RemindersProvider initialReminders={initialReminders}>{children}</RemindersProvider>
+      <RemindersProvider initialReminders={initialReminders}>
+        <RecordingProvider>{children}</RecordingProvider>
+      </RemindersProvider>
     </SafeAreaProvider>
   );
 }

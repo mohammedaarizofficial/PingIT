@@ -10,6 +10,7 @@ import RemindersRoute from '../src/app/(tabs)/reminders';
 import RecordRoute from '../src/app/(tabs)/record';
 import DevHealthRoute from '../src/app/dev/health';
 import { colors } from '../src/theme';
+import { RecordingProvider } from '../src/features/record/RecordingProvider';
 import { RemindersProvider } from '../src/features/reminders/RemindersProvider';
 
 jest.mock('../src/auth/AuthProvider', () => ({
@@ -28,7 +29,9 @@ jest.mock('../src/auth/AuthProvider', () => ({
 const routes = {
   _layout: () => (
     <RemindersProvider>
-      <Slot />
+      <RecordingProvider>
+        <Slot />
+      </RecordingProvider>
     </RemindersProvider>
   ),
   '(tabs)/record': RecordRoute,
@@ -44,7 +47,7 @@ describe('navigation (real expo-router test renderer)', () => {
   it('serves / as the Home tab (the (tabs) group is the root, no redirect route needed)', async () => {
     await renderRouter(routes, { initialUrl: '/' });
     expect(screen).toHavePathname('/');
-    expect(screen.getByLabelText('Home, tab, 1 of 3').props.accessibilityState.selected).toBe(true);
+    expect(screen.getByLabelText('Home').props.accessibilityState.selected).toBe(true);
     expect(screen.getByText('Pick up groceries')).toBeTruthy();
   });
 
@@ -53,9 +56,9 @@ describe('navigation (real expo-router test renderer)', () => {
     // React Navigation labels each tab "<title>, tab, <n> of <total>"; Record is a custom button.
     const tabs = screen.getAllByLabelText(/^(Home|Record|Profile)(, tab, \d of \d)?$/);
     expect(tabs.map((tab) => tab.props.accessibilityLabel)).toEqual([
-      'Home, tab, 1 of 3',
+      'Home',
       'Record',
-      'Profile, tab, 3 of 3',
+      'Profile',
     ]);
   });
 
@@ -66,7 +69,16 @@ describe('navigation (real expo-router test renderer)', () => {
     expect(colors.recording).toBe('#E53935');
     expect(colors.onRecording).toBe('#FFFFFF');
     expect(record.props.accessibilityState.selected).toBe(false);
-    expect(screen.getByLabelText('Home, tab, 1 of 3').props.accessibilityState.selected).toBe(true);
+    expect(screen.getByLabelText('Home').props.accessibilityState.selected).toBe(true);
+  });
+
+  it('shows no page title on Home and Profile, but keeps the Record header', async () => {
+    await renderRouter(routes, { initialUrl: '/' });
+    expect(screen.getAllByText('Home')).toHaveLength(1); // the tab label only, no header title
+    await renderRouter(routes, { initialUrl: '/profile' });
+    expect(screen.getAllByText('Profile')).toHaveLength(1);
+    await renderRouter(routes, { initialUrl: '/record' });
+    expect(screen.getAllByText('Record').length).toBeGreaterThan(0); // header title kept
   });
 
   it('keeps Reminders and Household out of the tab bar', async () => {
