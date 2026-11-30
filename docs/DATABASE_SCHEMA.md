@@ -4,7 +4,10 @@ Status: **Revision 3 — portfolio scope** · Last updated 2026-11-24 · Tags [C
 
 PostgreSQL (Docker Compose). No PostGIS: coordinates are `double precision`, looked up by area key. UUID keys are **UUIDv4** (decided 2026-11-27; the earlier "UUIDv7 preferred" is superseded). Server-generated keys use `Ecto.UUID`; client-generated IDs (for example device identifiers) use a cryptographically random UUIDv4 (`expo-crypto` on mobile), so clients can create IDs offline.
 
-Conventions: `inserted_at`/`updated_at` (`utc_datetime_usec`) everywhere; instants as `timestamptz`; wall-clock intent as `timestamp` + IANA `timezone`.
+Conventions (timestamps):
+- **Module 1 tables (existing, unchanged):** Ecto `:utc_datetime_usec` columns, which are PostgreSQL `timestamp without time zone` as created by the existing migrations. This is an intentional schema difference. No retroactive migration of these tables is authorised.
+- **Module 2 tables (approved, C8-R):** absolute instants use PostgreSQL `timestamptz`, created with Ecto `timestamps(type: :timestamptz)` or an equivalent column definition. Database-generated timestamps use `now()`. Ecto schema field types must match the resulting column types; compatibility is **to be verified before implementation** and is not claimed as verified.
+- **Wall-clock intent** (for example `reminder_schedules.local_start`) stays `timestamp` together with an IANA `timezone`.
 
 ---
 
@@ -46,7 +49,7 @@ erDiagram
 | id | uuid PK | |
 | email | citext unique not null | |
 | hashed_password | text not null | Argon2id encoded hash via `argon2_elixir` (decided 2026-11-27); production parameters set explicitly, reduced parameters in test config only |
-| confirmed_at | timestamptz null | |
+| confirmed_at | timestamp (`utc_datetime_usec`) null | Module 1 migration type; unchanged (see Conventions) |
 | display_name | text not null | visible to household members |
 | timezone | text not null | IANA |
 | locale | text not null default 'en' | localisation-ready |
@@ -62,8 +65,8 @@ erDiagram
 | context | text | `session` / `reset_password` / `confirm` |
 | token_hash | bytea unique | SHA-256 of a random 32-byte token |
 | sent_to | text null | email for reset/confirm |
-| inserted_at | timestamptz not null | added 2026-11-27 (Module 1) |
-| expires_at, last_used_at, revoked_at | timestamptz | session: 60-day sliding, renewed at most once per 24 hours; reset tokens are single-use (consumed by setting `revoked_at`), expire after 1 hour, and are invalidated by a newer reset request for the same user (approved 2026-11-29) |
+| inserted_at | timestamp (`utc_datetime_usec`) not null | added 2026-11-27 (Module 1); Module 1 migration type, unchanged |
+| expires_at, last_used_at, revoked_at | timestamp (`utc_datetime_usec`) | session: 60-day sliding, renewed at most once per 24 hours; reset tokens are single-use (consumed by setting `revoked_at`), expire after 1 hour, and are invalidated by a newer reset request for the same user (approved 2026-11-29) |
 
 Token rules (approved 2026-11-27): 32 cryptographically random bytes per token; only `SHA-256(token)` is stored in `token_hash`; the raw token is never logged. `device_id` is logical session management, not cryptographic device binding. Logout revokes one session token. Password reset revokes all `session` tokens of the user in the same transaction as the password change. Reset-token generation, hashing and delivery are described in the reset-token rules below.
 
@@ -76,13 +79,13 @@ Token rules (approved 2026-11-27): 32 cryptographically random bytes per token; 
 | app_version, os_version, model | text | |
 | push_token | text null unique | stretch |
 | capabilities | jsonb | `{notifications, location, precise_location, exact_alarms}` |
-| last_seen_at, last_planner_run_at | timestamptz | |
+| last_seen_at, last_planner_run_at | timestamp (`utc_datetime_usec`) | Module 1 migration type; unchanged |
 | planned_region_count | integer | |
-| revoked_at | timestamptz | |
+| revoked_at | timestamp (`utc_datetime_usec`) | Module 1 migration type; unchanged |
 
-### M1-F ownership constraints (approved in principle 2026-11-29; not implemented)
+### M1-F ownership constraints (approved 2026-11-29; implemented in M1-F S6, accepted by the owner)
 
-Migration is **not created**. It is M1-F S6 and needs separate implementation authorization.
+The three S6 migrations exist: `20261130100001_add_device_owner_indexes_concurrently`, `20261130100002_add_device_owner_composite_constraints_not_valid` and `20261130100003_validate_device_owner_composite_constraints`. They have been applied and verified on the local test database `pingit_test` through the test alias. They have **not** been executed against production or any other non-test database; per-target existing-data validation and separate authorization remain required for each such target. The owner has confirmed that production uses PostgreSQL 15 or later, which the column-list `ON DELETE SET NULL` requires.
 
 - **Unique index** `devices(user_id, id)`: target for the composite foreign keys below. `id` remains the primary key.
 - **users → devices:** composite FK `(id, reminder_device_id)` referencing `devices(user_id, id)` with `ON DELETE SET NULL (reminder_device_id)`. Replaces the single-column FK from migration `20261128100005`. The `SET NULL` column list requires PostgreSQL 15 or later; the project uses PostgreSQL 18. Optional index on `users(reminder_device_id)` (B2 finding L3).
@@ -91,7 +94,7 @@ Migration is **not created**. It is M1-F S6 and needs separate implementation au
 - **Existing-data validation (before S6 runs):** each query must return zero rows.
   - `SELECT u.id FROM users u JOIN devices d ON d.id = u.reminder_device_id WHERE d.user_id <> u.id;`
   - `SELECT t.id FROM user_tokens t JOIN devices d ON d.id = t.device_id WHERE d.user_id <> t.user_id;`
-- **Rollback:** drop the two composite FKs and the unique index, then restore the single-column FKs (`users.reminder_device_id` → `devices(id)` `ON DELETE SET NULL`; `user_tokens.device_id` → `devices(id)` `ON DELETE CASCADE`). The rollback is tested on a throwaway database, and it is not run against shared data without approval.
+- **Rollback:** automatic rollback is deliberately unsupported. The `down/0` functions of migrations `20261130100002` and `20261130100003` raise, so they never remove the composite constraints or restore the single-column keys. No rollback procedure has been tested. Any reversal requires a separately reviewed and explicitly authorized manual migration or recovery plan. Restoring single-column keys would remove the ownership guarantee.
 - **Oban table:** the `oban_jobs` table is created by `Oban.Migration` in S1. It is not part of this schema.
 
 ### Reset-token rules (M1-F, approved 2026-11-29)
@@ -130,7 +133,7 @@ PK (`device_id`, `reminder_id`), `lock_version` (upsert with `GREATEST`), `acked
 ## 4. Reminders
 
 ### reminder_categories (seeded allowlist)
-`id` text PK (`shopping`, `errand`, `health`, `work`, `home`, `finance`, `personal`), `name`, `active`.
+`id` text PK, `name` text not null, `active` boolean not null default true. Module 2 seed rows (approved): `shopping` (Shopping), `errand` (Errand), `health` (Health), `work` (Work), `home` (Home), `finance` (Finance), `personal` (Personal). The Module 2 API returns active rows only; the `active` field is not included in the response element. Place categories are a separate table, defined in Module 7.
 
 ### reminders
 | column | type | notes |
@@ -138,23 +141,27 @@ PK (`device_id`, `reminder_id`), `lock_version` (upsert with `GREATEST`), `acked
 | id | uuid PK | client-generated |
 | owner_user_id | uuid FK | |
 | raw_text | text | redacted from logs |
-| task | text not null | |
-| notes | text | |
-| reminder_category_id | text FK null | |
-| trigger_kind | text not null | `none` / `time_once` / `time_recurring` / `location_place` / `location_saved` / `location_category` |
-| status | text not null | `draft` / `active` / `paused` / `completed` / `archived` |
+| task | text not null | Module 2 limit: at most 100 graphemes, enforced in the application (Elixir). Column stays `text`. |
+| notes | text | Module 2 limit: at most 500 graphemes, enforced in the application. Column stays `text`. |
+| reminder_category_id | text FK null, `ON DELETE RESTRICT` | Module 2 allowlist: see `reminder_categories` |
+| trigger_kind | text not null | Module 2: `time_once` / `time_recurring`. Location values (`location_place`, `location_saved`, `location_category`) are Module 7; `none` is not used in Module 2. |
+| status | text not null | Module 2: `active` / `completed`. Deletion is represented by `deleted_at`, not a status. `draft`, `paused` and `archived` are not used in Module 2. |
 | interpretation_status | text | `pending` / `ready` / `failed` / `manual` |
 | proposal | jsonb | AI proposal awaiting confirmation |
 | snoozed_until | timestamptz | |
 | completed_at | timestamptz | |
 | completed_by_user_id | uuid FK null | |
-| lock_version | integer not null default 1 | optimistic locking |
-| change_seq | bigint not null | `nextval('change_seq')` on every aggregate write |
-| deleted_at | timestamptz | tombstone |
-| index (owner_user_id, change_seq), index (owner_user_id, status) | | |
+| lock_version | integer not null, `CHECK (lock_version >= 1)` | Optimistic locking. Set by the database trigger only: 1 on insert, incremented once per reminder per transaction when a sync-visible change occurs. Never supplied by the application. |
+| change_seq | bigint not null, no column default | Set by the database trigger only, from `nextval('change_seq')`, once per reminder per transaction when a sync-visible change occurs. Unique across all reminders (unique index). |
+| change_txid | xid8 not null | Transaction identity of the last allocation (`pg_current_xact_id()`). Used by the trigger so one reminder allocates at most once per transaction. Set by the trigger only. |
+| schedule_revision | integer not null default 0, `CHECK (schedule_revision >= 0)` | Incremented by the schedule trigger when a normalised schedule change occurs. Never changed by the application directly. |
+| deleted_at | timestamptz | Tombstone. Soft delete only; no hard delete. |
+| inserted_at | timestamptz not null default `now()` | Database transaction time at insert. |
+| updated_at | timestamptz not null default `now()` | Database transaction time, set by the trigger on each sync-visible change. |
+| index (owner_user_id, change_seq); unique index (change_seq) | | Unique global `change_seq` index; owner-scoped index for sync and list. |
 
 ### reminder_schedules (1:1)
-`reminder_id` PK/FK, `local_start` timestamp, `timezone`, `recurrence` jsonb null (`{freq, interval, by_day, by_month_day, count, until}`; supported subset), `next_occurrence_at` timestamptz (index where not null).
+`reminder_id` PK/FK (`ON DELETE RESTRICT`), `local_start` timestamp, `timezone`, `recurrence` jsonb null (`{freq, interval, by_day, by_month_day, count, until}`; supported subset). Module 2 stores and validates `local_start`, `timezone` and `recurrence` only. `next_occurrence_at` timestamptz (index where not null) is **Module 3**; recurrence expansion is Module 3. Schedule rows are never hard-deleted; a schedule change changes the parent reminder's `schedule_revision` through the database trigger.
 
 ### location_triggers (1:1)
 | column | type | notes |
@@ -209,15 +216,23 @@ In Ecto: `Repo.insert(changeset, on_conflict: :nothing, conflict_target: {:unsaf
 ### idempotency_keys
 | column | type | notes |
 |---|---|---|
-| user_id | uuid FK | PK part |
+| user_id | uuid FK, `ON DELETE RESTRICT` | PK part |
 | key | uuid | PK part |
-| request_fingerprint | bytea | hash of method + path + body; a mismatch → `422` |
+| request_fingerprint | bytea, 32 bytes | SHA-256 of method, path and canonical JSON body. A mismatch → `422 idempotency_mismatch` |
+| reminder_id | uuid FK null, `ON DELETE RESTRICT` | Set for reminder operations; NULL for other operations. Used to redact stored responses when the reminder is soft-deleted. |
 | status | text | `in_progress` / `completed` |
-| response_status | integer | |
-| response_body | jsonb | replayed on repeat |
-| inserted_at | timestamptz | purged after 24 h |
+| lease_token | uuid null | Fencing token of the current lease holder. Required while `in_progress`; NULL when `completed`. |
+| lease_expires_at | timestamptz null | End of the current lease. Required while `in_progress`; NULL when `completed`. |
+| completed_at | timestamptz null | Set when status becomes `completed`. Logical expiry is 24 hours after this value. |
+| response_status | integer | Original HTTP status. Required when `completed`. |
+| response_body | jsonb | Original response body, rendered in the application. **Required (non-null) when `completed`.** Replayed on repeat. Redacted to `{"reminder": {"id", "deleted": true, "deleted_at"}}` when the reminder is soft-deleted; the status is unchanged. |
+| inserted_at | timestamptz not null default `now()` | Database transaction time at insert |
 
-Concurrent replays: the first request inserts `in_progress` (the PK conflict decides the owner). Concurrent duplicates wait briefly and replay the stored response, or get `409 request_in_progress`.
+Lifecycle constraint (required): `in_progress` rows have a lease token and lease expiry and no completion fields; `completed` rows have `completed_at`, `response_status` and `response_body` and no lease fields.
+
+**Expiry:** a `completed` key is valid for 24 hours after `completed_at`. An expired row behaves as absent: a new request takes it over atomically. **No physical purge is approved for Module 2**; expired rows remain until a separately approved mechanism removes them.
+
+**Claim (approved):** a new request inserts without the global advisory lock. Only if the insert conflicts does the request acquire the shared transaction-level advisory lock, then re-run insert-or-read in a new statement, and inspect the existing row only after the lock is held. Replay holds the shared lock until the stored response has been read. Takeover of an expired key is a single conditional update, fenced by the lease token. A stale lease holder cannot commit a reminder mutation.
 
 ---
 
@@ -265,11 +280,11 @@ PK (`place_area_id`, `place_id`).
 
 ## 7. Sync
 
-- `CREATE SEQUENCE change_seq;`. Reminder aggregate writes, sharing, assignments and household membership bump `change_seq`.
+- `CREATE SEQUENCE change_seq CACHE 1;` (no column default). Module 2 reminder aggregate writes (create, replace, patch, complete, snooze, soft delete, schedule change) allocate `change_seq` through the database trigger, once per reminder per transaction. Sharing, assignments and household membership are Modules 5 and 6.
 - Visible set: `owner_user_id = me` ∪ reminders shared to households where I'm an active member.
-- Writers take `pg_advisory_xact_lock(hashtext(scope))` (scope = `user:<id>` or `household:<id>`) before `nextval`, so commits within a scope are ordered [A, verified by a concurrency test].
-- Membership change → `scope_reset: [household_id]` in the next sync response.
-- Tombstones kept 30 days; older cursor → `full_resync_required`.
+- Module 2 ordering (approved design): one **global** transaction-level exclusive advisory lock with a fixed two-integer key is taken by every synchronisation-visible write **before** parent and schedule row locks and before `nextval`. The lock is held until commit or rollback. Readers (sync and list) take the shared transaction-level lock before cursor validation and the page query. Trigger functions verify the exclusive lock and never acquire it. The ordering guarantee is **reasoned from the design and is not yet covered by a passing test**; the required concurrency test is listed in `development-plan.md` Module 2.
+- Membership change → `scope_reset` (Module 5). Module 2 sync responses omit `scope_reset`.
+- Module 2: tombstones are returned at cursor zero and retained indefinitely; no pruning, retention job or `sync_floor` is approved. `full_resync_required` is always `false` in Module 2. Retention (30 days, previously written here) is deferred to Module 8 or 9 and needs separate approval; when it exists, a cursor older than the retained window will return `full_resync_required: true`.
 
 ---
 
@@ -279,7 +294,7 @@ PK (`place_area_id`, `place_id`).
 |---|---|
 | Google coordinates | null at `coords_expire_at` (daily) |
 | Expired claims | released after 24 h (every 5 min, `scheduler` queue) |
-| idempotency_keys | delete after 24 h |
+| idempotency_keys | completed keys expire logically 24 h after `completed_at` (behave as absent). No physical purge is approved for Module 2; a purge mechanism needs separate approval. |
 | user_tokens | delete 7 days after expiry |
 | notification_events | delete after 90 d |
 | interpretation_logs.input_text | null after 30 d |

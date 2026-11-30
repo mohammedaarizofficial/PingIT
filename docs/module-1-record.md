@@ -173,7 +173,7 @@ Date: 2026-11-29. Scope: documentation and API contract only. No application cod
 **Blockers and open items:**
 - Production email provider (D3): blocks production reset delivery and the production forgot route.
 - Composite FK migration (S6): implemented and accepted by the owner, verified on `pingit_test` only. Production migration has not been executed. Per-target existing-data validation is required before each production run.
-- Oban installation and migration (S1): needs dependency approval at install time.
+- Oban installation and migration (S1): implemented and accepted (`db4fb37`); this item is kept for history only.
 - Device field list, `PUT` response shape and `DELETE` semantics are approved as documented in `API_SPEC.md` section 3 but are not yet verified by any test.
 - Retry counts and Oban pruning settings: S1 decisions.
 - OpenAPI regeneration: S4.

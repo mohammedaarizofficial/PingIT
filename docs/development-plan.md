@@ -17,7 +17,7 @@ This plan reorganises the roadmap's Phases 0-8 into ten modules. It does not cha
 | Module | Title | Status |
 |---|---|---|
 | 0 | Foundation | In progress (implemented; acceptance items open) |
-| 1 | Authentication | In progress (M1-B1 4c581cf, M1-B2 201dc64 and M1-C0/M1-C1 93c9a64 committed and present on `origin/feature/module-1-backend-b1`; M1-C2 c45e6a6 committed locally, not pushed; M1-C4, M1-C5, M1-C6, M1-F, M1-D/E not started). C2 endpoints must not be treated as safe for public exposure until M1-C4 is implemented and verified |
+| 1 | Authentication | In progress (M1-B1 4c581cf, M1-B2 201dc64 and M1-C0/M1-C1 93c9a64 committed and present on `origin/feature/module-1-backend-b1`; M1-C2 c45e6a6 committed and pushed; M1-C4 (43f6776), M1-C5 (aaed2b2) and M1-C6 (8027d93) committed; M1-F S0–S4 accepted (db4fb37), S5–S6 accepted (not yet committed), S7 pending; M1-D/E not started). C2 endpoints must not be treated as safe for public exposure until M1-C4 is implemented and verified |
 | 2 | Core reminders | Not started |
 | 3 | Time-based notifications | Not started |
 | 4 | AI interpretation | Not started |
@@ -56,11 +56,11 @@ Recorded to remove ambiguity between Module 1 tasks and Phase 1 carry-over tasks
 | M1-B2 | Schemas and migrations (`users`, `devices`, `user_tokens`) | Committed `201dc64`, on origin |
 | M1-C0 | CI-1 Credo | Committed `93c9a64`, on origin. GitHub Actions has not run it |
 | M1-C1 | `Accounts` and `Devices` contexts, tokens, sessions | Committed `93c9a64`, on origin. Commit message: not yet accepted by the owner |
-| M1-C2 | HTTP authentication endpoints (the only meaning of M1-C2) | Committed `c45e6a6`, local, not pushed. `26da615` (LF policy for HEEx) is also local only |
+| M1-C2 | HTTP authentication endpoints (the only meaning of M1-C2) | Committed `c45e6a6` and pushed. `26da615` (LF policy for HEEx) is also committed and pushed |
 | M1-C4 | Rate limiting (RateLimiter in the supervision tree, plugs, 429 handling) | Not started |
 | M1-C5 | OpenAPI (OAS1), generated TypeScript types (OAS2), drift checks (OAS3) | Not started |
 | M1-C6 | CI-2 Dialyzer, CI-3 `:concurrency` CI job, LD1 LiveDashboard verification | Not started |
-| M1-F | Remaining auth slice: password reset, device and profile endpoints (legacy slice B) | S0 documentation reconciled 2026-11-29; implementation not started (S1–S7) |
+| M1-F | Remaining auth slice: password reset, device and profile endpoints (legacy slice B) | S0 documentation reconciled 2026-11-29; S1–S4 implemented and accepted (db4fb37); S5–S6 accepted; S7 pending |
 | M1-D / M1-E | Mobile (SecureStore, request core, auth state / registration and login screens) | Not started |
 | CO1 | SQLite foundation (legacy roadmap C1, SQ1) | Not started |
 | CO2 | Fake AI adapters and BreakerSupervisor (the only meaning of CO2) | Not started |
@@ -91,7 +91,7 @@ Recorded to remove ambiguity between Module 1 tasks and Phase 1 carry-over tasks
 | Roadmap carry-over C1 / C2 / C3 / C4 / C5 | CO1 / CO2 / CO3 / CO4 / CO5 |
 | Carry-over names I1, SQ1, OAS1-OAS3, CI-1 to CI-3, LD1 | Unchanged names. I1 and E5 are the same item. SQ1 is CO1. OAS items are in M1-C5, CI-1 is M1-C0, CI-2, CI-3 and LD1 are in M1-C6 |
 
-**Approved Module 1 task order:** M1-C2 (committed locally, not pushed) -> M1-C4 -> M1-C5 -> M1-C6 -> M1-F -> M1-D/E -> Module 1 completion review -> Module 2. M1-C5 is not blocked by M1-C4 in code; the approved sequence places it after M1-C4.
+**Approved Module 1 task order:** M1-C2 (committed and pushed) -> M1-C4 -> M1-C5 -> M1-C6 -> M1-F -> M1-D/E -> Module 1 completion review -> Module 2. M1-C5 is not blocked by M1-C4 in code; the approved sequence places it after M1-C4.
 
 **M1-F must be complete before Module 2 begins.** CO1 is a prerequisite for the Module 2 mobile local-database work. Module 4 depends on CO2 and reuses the M1-C4 limiter.
 
@@ -199,13 +199,13 @@ Endpoints documented in `API_SPEC.md` and matching the implementation; backend t
 An authenticated user can create, view, edit, complete and delete their own time-type reminders (manual entry, no AI).
 
 ### 2. Scope and functionality
-Reminder aggregate; manual create/replace by client-generated ID; partial update with `lock_version`; complete; delete (soft delete); list with cursor pagination; validation; ownership checks; reminder categories allowlist. Location triggers are out of scope here.
+Reminder aggregate; manual create/replace by client-generated ID; partial update with `lock_version`; complete; delete (soft delete); list with cursor pagination (`change_seq`); `GET /api/v1/sync` (reminders and tombstones only); validation (task at most 100 graphemes, notes at most 500, control characters rejected); ownership checks; the seven-category allowlist; snooze; soft delete with idempotency-key redaction; database-controlled sync fields, triggers and advisory locks (per `ARCHITECTURE.md` section 8.5 and `DATABASE_SCHEMA.md` section 4). Complete and snooze are owner-only in Module 2; household and assignment semantics are Module 6. Status: contract approved, implementation not started. Location triggers are out of scope here.
 
 ### 3. Frontend responsibilities
 Reminder list, detail and edit screens, loading/empty/error states, client-generated UUIDs, handling `409 conflict`, input validation (non-authoritative).
 
 ### 4. Backend responsibilities
-`reminders` and `scheduling` contexts, Ecto changesets, idempotency keys on creates, optimistic locking, ownership policy, JSON views, error mapping.
+`reminders` and `scheduling` contexts, Ecto changesets, idempotency key on `complete` (PUT create does not use a key), optimistic locking, ownership policy, JSON views, error mapping.
 
 ### 5. API/database dependencies
 `API_SPEC.md` section 4 (manual paths only: `PUT/PATCH/GET/DELETE /reminders`, `/complete`, `/snooze`, `/categories`). Tables: `reminders`, `reminder_schedules`, `reminder_categories`, `idempotency_keys`.
@@ -214,16 +214,16 @@ Reminder list, detail and edit screens, loading/empty/error states, client-gener
 Every query scoped to the owner; no IDOR on `/reminders/:id`; reminder text not logged; input validated server-side.
 
 ### 7. Testing requirements
-ConnCase CRUD tests; DataCase constraints; ownership/BOLA tests; validation tests; optimistic-lock conflict test; idempotent replay test; Jest tests for list/edit logic.
+ConnCase CRUD tests; DataCase constraints; ownership/BOLA tests; validation tests (grapheme limits, control characters, category allowlist); optimistic-lock conflict tests (PATCH, PUT, DELETE, snooze); idempotent replay test; required (not yet run): sync pagination and tombstones at cursor zero; trigger and allocation tests (one allocation per reminder per transaction, no-op no allocation, schedule change bumps parent, direct DML rejected, hard delete rejected); role and grant tests; `MigrationRepo` and test-cleanup allowlist tests; the concurrent-writer and sync-ordering test outside the sandbox; idempotency takeover, fencing and redaction tests; Jest tests for list/edit logic.
 
 ### 8. Acceptance criteria
-CRUD works end to end between app and local server; another user's reminder returns 404/403; stale `lock_version` returns 409 with the current resource.
+CRUD works end to end between app and local server; another user's reminder returns 404 (not 403); a deleted reminder returns 404; stale `lock_version` returns 409 with the current resource.
 
 ### 9. Dependencies on earlier modules
 Module 0, Module 1. **M1-F must be complete before Module 2 begins**, and Module 1 must pass its completion review. CO1 (SQLite foundation) is a prerequisite for the Module 2 mobile local-database work; CO4 (TaskSupervisor) if allocated to Module 2.
 
 ### 10. Conditions required before the module can be marked complete
-Contract section agreed and in sync with code; backend and mobile tests run and recorded; code review completed; no unresolved ownership gaps.
+Contract section agreed and in sync with code; Module 2 timestamp columns use `timestamptz` (C8-R), and Ecto schema compatibility is still to be verified before implementation; backend and mobile tests run and recorded; code review completed; no unresolved ownership gaps.
 
 ### Task classification
 - **Independent:** schema/migrations, changesets, ownership policy, recurrence pure functions, mobile list/edit UI against mocks.
@@ -458,7 +458,7 @@ Local persistence (expo-sqlite); offline reads; queued writes (outbox) and recon
 SQLite schema and migrations, outbox with retries, delta sync, channel client with auto-rejoin, apply-if-in-sequence else resync, conflict UI, `scope_reset` and `full_resync_required` handling, `force_logout`.
 
 ### 4. Backend responsibilities
-`sync` context (change feed, cursors, advisory-lock-ordered `change_seq`), channel authorization on join, broadcasts after commit, Presence (no location), per-topic rate limiting.
+`sync` change feed projection (the global `change_seq` ordering and `GET /api/v1/sync` belong to Module 2; Module 8 adds outbox and Channels), channel authorization on join, broadcasts after commit, Presence (no location), per-topic rate limiting.
 
 ### 5. API/database dependencies
 `API_SPEC.md` sections 6 and 10. Tables: `change_seq` column/sequence, plus all synced entities. Device-side SQLite contract in `DATABASE_SCHEMA.md` section 9.
@@ -467,16 +467,16 @@ SQLite schema and migrations, outbox with retries, delta sync, channel client wi
 Channel join authorization (user topic equals token user; household members only); events carry only data the member may see; no location in Presence; tokens not in logs; sync scopes enforced server-side.
 
 ### 7. Testing requirements
-Phoenix.ChannelTest for join authorization and events; sync-ordering concurrency test outside the sandbox; Jest tests for outbox, reconciliation, dedupe; manual two-device test; airplane-mode and reconnect tests on a physical device.
+Phoenix.ChannelTest for join authorization and events; channel and reconnect tests (the sync-ordering concurrency test is owned by Module 2); Jest tests for outbox, reconciliation, dedupe; manual two-device test; airplane-mode and reconnect tests on a physical device.
 
 ### 8. Acceptance criteria
 Edits made offline apply after reconnect; a change on device A appears on device B live; after dropping the socket and reconnecting, state matches the server; duplicate/out-of-order events do not corrupt state.
 
 ### 9. Dependencies on earlier modules
-Modules 1, 2; meaningful with Modules 5-6. Basic `change_seq` ordering may be needed in Module 2 (conflict C8).
+Modules 1, 2; meaningful with Modules 5-6. Module 2 owns `change_seq`, the global ordering and basic `GET /api/v1/sync` (approved, conflict C8 Option A). Module 8 adds the durable outbox, Phoenix Channels, Presence and offline writes.
 
 ### 10. Conditions required before the module can be marked complete
-Sync-ordering test run and recorded; reconnect scenarios verified on a device; contract synchronized; review done.
+Module 2 sync-ordering test run and recorded (owned by Module 2); reconnect scenarios verified on a device; contract synchronized; review done.
 
 ### Task classification
 - **Independent:** SQLite layer and migrations, outbox logic, channel authorization policy, change-feed query design.

@@ -8,16 +8,17 @@ This document is the human-readable contract. The canonical OpenAPI 3.0.3 docume
 ## 1. Conventions
 
 - Base `/api/v1`; JSON; `snake_case`; instants ISO-8601 UTC; wall-clock `"2026-12-01T18:00"` + `timezone`.
-- Headers: `Authorization: Bearer <session_token>` · `X-Device-Id` · `Idempotency-Key` (required on claim/release/complete/assign and creates; optional elsewhere) · `Accept-Language` (localised error messages via Gettext).
-- Optimistic locking: `lock_version` on updates → `409 conflict` with the current resource on mismatch.
+- Headers: `Authorization: Bearer <session_token>` · `X-Device-Id` · `Idempotency-Key` (required on `complete` in Module 2, and on claim/release/assign in later modules; not used on PUT, PATCH, snooze or DELETE in Module 2; a missing required key returns `400 bad_request`) · `Accept-Language` (localised error messages via Gettext).
+- Optimistic locking: `lock_version` on PATCH, PUT replacement of changed content, snooze and DELETE (a missing required `lock_version` returns `422 validation_failed`) → `409 conflict` with the current resource on mismatch.
 - `429` with `Retry-After` (ETS rate limiter).
+- `503` with `Retry-After: 1` for Module 2 lock or transaction timeouts (the retry hint is approved as an initial value, subject to load testing).
 - Coordinates, reminder text and tokens never appear in query strings.
 
 Error envelope:
 ```json
 { "error": { "code": "already_claimed", "message": "Localised message", "details": {} } }
 ```
-Codes: `unauthorized`, `forbidden`, `not_found`, `validation_failed`, `conflict`, `already_claimed`, `request_in_progress`, `idempotency_mismatch`, `rate_limited`, `provider_unavailable`.
+Codes: `unauthorized`, `forbidden`, `not_found`, `validation_failed`, `conflict`, `already_claimed`, `request_in_progress`, `idempotency_mismatch`, `rate_limited`, `provider_unavailable`, `bad_request`, `service_unavailable`.
 
 Implemented so far (Module 1) are exactly seven codes: `unauthorized` (401), `not_found` (404), `validation_failed` (422), `rate_limited` (429), `service_unavailable` (503), `bad_request` (other 4xx, for example malformed JSON: 400), `internal_error` (5xx fallback). Messages are fixed and generic and never echo request data. `details` is `{}` except for `validation_failed`, where keys are field names and values are lists of message strings. The Module 1 routes do not use `Idempotency-Key`, `lock_version` or `409`, and error messages are not localised (`Accept-Language` is ignored).
 
@@ -56,6 +57,7 @@ Implemented behaviour (Module 1; the OpenAPI document is authoritative for shape
 - `Session.token` is a sensitive 43-character URL-safe Base64 string (no padding); `expires_at` is ISO 8601 UTC with microseconds. Re-login on the same device replaces that device's session.
 - Rate limits (`429` with integer `Retry-After` of at least 1 second): register 5 per hour per client IP; login 20 per 15 minutes per client IP and 10 per 15 minutes per normalised email, without revealing which applied. If the limiter is unavailable the response is `503 service_unavailable` without `Retry-After`.
 - Request parsing is unchanged; only JSON bodies are documented.
+- Unknown-key behaviour differs by endpoint by design: register ignores unknown keys (unchanged), while reminder PATCH rejects them with `422 validation_failed` (Module 2).
 Token lifetime: 60 days from the last renewal; renewal is throttled to once per 24 hours per token.
 
 ### 2.1 Password reset (M1-F, approved 2026-11-29)
@@ -109,13 +111,26 @@ Device responses never include `user_id`, `push_token` or internal authenticatio
 | POST | `/reminders/drafts` | `{id, raw_text, timezone, local_now, locale}` → **`202`** `{reminder}` with `interpretation_status: pending`; Oban job enqueued; result via channel `interpretation_ready` and sync |
 | POST | `/reminders/interpret` | **synchronous** variant (same pipeline) → `200 {interpretation_id, proposal}` · `503 provider_unavailable` (breaker open/timeout). Creates nothing. |
 | POST | `/reminders/:id/confirm` | `{overrides?}` → activates a draft (validated again server-side) |
-| PUT | `/reminders/:id` | create-or-replace by client ID (manual entry) → `201`/`200` |
-| PATCH | `/reminders/:id` | partial update with `lock_version` |
-| GET | `/reminders?status=&scope=all\|mine\|household` | cursor pagination |
-| GET | `/reminders/:id` | |
-| DELETE | `/reminders/:id` | owner → `204` |
-| POST | `/reminders/:id/complete` | owner or household member; completes the active assignment |
-| POST | `/reminders/:id/snooze` | `{until}` |
+| PUT | `/reminders/:id` | Module 2: create-or-replace by client ID (manual entry). Create → `201 {"reminder": …}`. Identical content with no `lock_version` → `200`, no change. Changed content requires a matching `lock_version` → `200 {"reminder": …}`; missing → `422`; stale → `409` with `details.reminder`. No `Idempotency-Key`. Foreign or deleted → `404 not_found`. |
+| PATCH | `/reminders/:id` | Module 2: body `{lock_version, …}` with any of `task`, `notes`, `reminder_category`, `trigger_kind`, `schedule`. Unknown keys → `422 validation_failed`. Changed → `200 {"reminder": …}`; unchanged → `200`, no change. Stale → `409` with `details.reminder`. Foreign or deleted → `404`. |
+| GET | `/reminders?status=&scope=all\|mine\|household` | Module 2: `scope=mine` only (other values → `422`); `status` `active` or `completed` (optional); cursor pagination. Response `{"reminders": […], "cursor": N, "has_more": bool}`, owner-scoped, excludes tombstones. |
+| GET | `/reminders/:id` | Module 2: `200 {"reminder": …}`. Owner only. Deleted, foreign or absent → `404 not_found`. |
+| DELETE | `/reminders/:id?lock_version=N` | Module 2: owner only; soft delete → `204`, no body. `lock_version` is a required query parameter (missing → `422`; stale → `409`). Deleted, foreign or absent → `404`. No `Idempotency-Key`. A repeat DELETE returns `404`. |
+| POST | `/reminders/:id/complete` | Module 2: owner only (household members and assignments are Module 6). `Idempotency-Key` required (missing → `400 bad_request`). Success → `200 {"reminder": …}`. Completing an already-completed reminder → `200` with the current resource and no mutation or sequence allocation. Deleted, foreign or absent → `404 not_found`. Lock or idempotency conflicts → `409 request_in_progress`. |
+| POST | `/reminders/:id/snooze` | Module 2: owner only. Body `{until, lock_version}`; `until` ISO 8601 with timezone offset; past timestamp → `422`; missing `lock_version` → `422`; stale → `409` with `details.reminder`; completed reminder → `409 conflict`. Success → `200 {"reminder": …}`. No `Idempotency-Key`; after a lost response the client refetches with `GET` and retries with the current `lock_version`. Deleted, foreign or absent → `404`. |
+
+### Module 2 reminder contract (approved)
+
+- **Fields:** `task` at most 100 graphemes; `notes` at most 500 graphemes. Both reject C0 and C1 control characters except tab and newline. Validated in the application; database columns are `text`.
+- **Categories:** `reminder_category` is one of `shopping`, `errand`, `health`, `work`, `home`, `finance`, `personal`. The database column is `reminder_category_id`; the API field name is `reminder_category`.
+- **Trigger and status values in Module 2:** `trigger_kind` is `time_once` or `time_recurring`; `status` is `active` or `completed`. Deletion is `deleted_at`.
+- **Schedule:** `schedule` is an object with `local_start`, `timezone` and `recurrence` (object or null). `next_occurrence_at` is not returned in Module 2; it belongs to Module 3.
+- **Response envelopes:** single reminder responses use `{"reminder": …}` (PUT, PATCH, GET by ID, complete, snooze). Collection responses use `{"reminders": […], "cursor", "has_more"}` (list and sync). DELETE returns `204` with no body.
+- **Deleted reminders:** PUT, PATCH, GET by ID, complete, snooze and DELETE return `404 not_found`. Sync returns the tombstone (`id`, `deleted: true`, `deleted_at`, `lock_version`, `change_seq`).
+- **Non-owner:** complete and snooze return `404 not_found` for a reminder the caller does not own, consistent with the foreign-ID rule.
+- **Complete on a completed reminder:** `200 {"reminder": …}` with the current resource, no mutation, no `change_seq` allocation and no `lock_version` change.
+- **Idempotency (complete only in Module 2):** the key is required (missing → `400 bad_request`). A completed key is valid for 24 hours after `completed_at`, then behaves as absent. The stored response is replayed with its original status and body. After the reminder is soft-deleted, the stored body is redacted to `{"reminder": {"id", "deleted": true, "deleted_at"}}` with the original status. Replay returns no `Idempotent-Replayed` header. No physical purge is approved.
+- **Optimistic locking:** `lock_version` is required in the body for PATCH, PUT replacement of changed content and snooze; in the query for DELETE. Missing → `422`; stale → `409` with `details.reminder`.
 
 Proposal shape:
 ```json
@@ -161,11 +176,15 @@ Semantics: the current assignee re-claiming gets `200`. Replaying the same `Idem
 
 ## 6. Sync
 
-`GET /sync?cursor=0&limit=500`
+Module 2 (approved): `GET /api/v1/sync?cursor=<int>&limit=<int>`. Bearer authentication only. Owner-scoped. `cursor` is an integer position (default `0`, not a credential; provenance is not authenticated); `limit` defaults to `100` and must be between `1` and `500`. Results are reminders and tombstones in ascending `change_seq` order. Tombstones are included at cursor zero and retained indefinitely in Module 2.
 ```json
-{ "reminders": [ ... ], "households": [ ... ], "household_members": [ ... ], "saved_places": [ ... ],
-  "cursor": 18350, "has_more": false, "scope_reset": [], "full_resync_required": false }
+{ "reminders": [ { "...live reminder..." }, { "id": "…", "deleted": true, "deleted_at": "…", "lock_version": 5, "change_seq": 413 } ],
+  "cursor": 413, "has_more": false, "full_resync_required": false }
 ```
+- `cursor` in the response is the `change_seq` of the last returned record, or the request cursor when no records are returned. It never advances to the database head while unread records remain.
+- A malformed, negative or above-head cursor returns `422 validation_failed`, with `details.cursor`. The head is the global PostgreSQL sequence state (`last_value` and `is_called`), not the caller's own maximum.
+- Module 2 omits `households`, `household_members`, `saved_places` and `scope_reset`. Those keys belong to Modules 5 and 7.
+- `full_resync_required` is always `false` in Module 2.
 
 ## 7. Places
 
@@ -175,7 +194,7 @@ Semantics: the current assignee re-claiming gets `200`. Replaying the same `Idem
 | GET | `/places/search?q=&area=` | provider text search (fixture: name match) for specific-place reminders |
 | GET | `/places/:id/display` | live details for display (Google only; with attribution flag) |
 | GET | `/saved-places` · PUT/DELETE `/saved-places/:id` | `{label, lat, lng}` |
-| GET | `/categories` | `{reminder_categories, place_categories}` |
+| GET | `/categories` | Module 2: `200 {"reminder_categories": [{"id": "shopping", "name": "Shopping"}, …]}`. Active reminder categories only; the response element has no `active` field. `place_categories` is omitted in Module 2 and deferred to Module 7. |
 
 ## 8. Notification Events
 
@@ -211,7 +230,7 @@ Socket: `/socket/websocket?vsn=2.0.0`, connect params `{token, device_id}`; reje
 | `presence_state` / `presence_diff` | household | Phoenix Presence (`{user_id: {metas: [{display_name, online_at}]}}`); **no location** |
 | `force_logout` | user | `{}` |
 
-Client rule: apply the event if `change_seq` follows what it has; on a gap, reconnect or uncertainty, call `GET /sync?cursor=`.
+Client rule: apply the event if `change_seq` follows what it has; on reconnect or uncertainty, call `GET /api/v1/sync?cursor=`. Clients compare `change_seq` with their cursor only; a gap in one user's visible sequence values is normal (other users' changes share the global sequence) and does not by itself trigger a resync.
 
 ### Client → server (request/reply)
 | Event | Topic | Payload | Reply |

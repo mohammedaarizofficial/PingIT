@@ -247,7 +247,7 @@ Background action handling is Android-only in Expo **[C]**. On iOS, network acti
 ```elixir
 # Reminders.claim(reminder_id, user, device_id, idempotency_key)
 Repo.transaction(fn ->
-  lock_scope!({:household, household_id})             # pg_advisory_xact_lock (sync ordering)
+  lock_global_exclusive!()             # global exclusive key before row locks (§8.4, §8.5)
   reminder = lock_reminder!(reminder_id)               # SELECT ... FOR UPDATE
   :ok = Policy.can_claim?(reminder, user)              # pure: active, shared, member, not completed
   case insert_assignment(reminder, user, device_id) do # INSERT ... ON CONFLICT (reminder_id)
@@ -270,12 +270,21 @@ end)
 | `user:<user_id>` | token's user | `reminder_changed`, `interpretation_ready {reminder_id, proposal}`, `places_ready`, `force_logout` |
 | `household:<id>` | active member | `reminder_changed`, `assignment_changed {reminder_id, assignment, change_seq}`, `activity_added`, Presence diffs |
 
-- Payloads include the changed resource and its `change_seq`. If a client sees a gap (`change_seq` > last + expected) or reconnects, it calls `GET /sync?cursor=`. Correctness always comes from REST.
+- Payloads include the changed resource and its `change_seq`. If a client reconnects or is uncertain of its state, it calls `GET /api/v1/sync?cursor=`. A gap in one user's visible `change_seq` values does not by itself trigger a resync, because the sequence is global. Correctness always comes from REST.
 - Presence tracks `{user_id, display_name, online_at}` only.
 - Client → server over the channel: `claim`, `release`, `complete` (reply `ok`/`error`), with idempotency keys.
 
 ### 8.4 Sync ordering
-A global `change_seq` sequence, with writes serialised per scope by `pg_advisory_xact_lock`, so a reader's cursor never skips a later-committed lower number. This is demonstrated by a dedicated concurrent-writer test (§12).
+A global `change_seq` sequence (`CREATE SEQUENCE change_seq CACHE 1`, no column default). Approved Module 2 design: one **global** transaction-level exclusive advisory lock with a fixed two-integer key is taken by every synchronisation-visible write before parent and schedule row locks and before `nextval`, and held until commit or rollback. Readers (sync and list) take the shared transaction-level lock before cursor validation and page reads. Under this design a reader's cursor should never skip a later-committed lower number. **This property is reasoned from the design. The concurrent-writer test is required and has not been run.**
+
+### 8.5 Module 2 database enforcement (approved design)
+
+- **Mutation functions** own sync-visible writes. Each acquires the exclusive key first, then locks the parent reminder row, then writes the schedule row if needed, then writes the reminder row. The database assigns `change_seq`, `lock_version`, `change_txid` and `schedule_revision`.
+- **Triggers** are a backstop. They verify that the current backend holds the granted exclusive two-integer lock (by reading `pg_locks`); they never acquire it. They allocate at most once per reminder per transaction (using `change_txid`), and they reject hard deletes.
+- **Roles:** `pingit_app` (runtime) has no direct INSERT, UPDATE or DELETE on reminder or schedule tables and cannot allocate sequence values. `pingit_owner` owns schema objects, runs migrations and performs allowlisted test cleanup. Owner credentials are not part of the runtime release.
+- **Repositories:** `PingitServer.Repo` (runtime) and `PingitServer.MigrationRepo` (migrations and cleanup).
+- **Timestamps (approved design, C8-R):** new Module 2 tables use PostgreSQL `timestamptz` for absolute instants, created with `timestamps(type: :timestamptz)` or an equivalent definition; database-generated timestamps use `now()`. Module 1 tables keep their existing `timestamp` columns, and no retroactive migration is authorised. Ecto schema-to-column compatibility is a **requirement to verify before implementation**; it is not claimed as verified.
+- **Not yet implemented.** Module 2 has not started; these rules are the approved design, and each needs verification and tests before it is relied on.
 
 ---
 

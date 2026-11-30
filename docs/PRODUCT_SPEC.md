@@ -58,6 +58,10 @@ The user types a reminder in natural language. The system:
 | Category place | "Remind me to buy milk" | Geofences around nearby stores of a category |
 | Shared errand | "Someone needs to buy milk" | Opted-in members' devices; first claim wins |
 
+**Reminder content (Module 2 rules, approved):** a reminder's task is at most **100 graphemes**; its notes are at most **500 graphemes**. Both fields reject C0 and C1 control characters, except tab and newline. These limits are enforced in the backend application layer; the database columns are plain `text`.
+
+**Reminder categories (Module 2 allowlist, approved):** `shopping` (Shopping), `errand` (Errand), `health` (Health), `work` (Work), `home` (Home), `finance` (Finance), `personal` (Personal). Only active categories are returned to clients. Place categories are a separate vocabulary, defined in Module 7.
+
 **Place data:** initially from **test grocery-store datasets** (curated fixtures plus synthetic stores generated around a tester's real location). Google Places is an optional adapter behind the same interface.
 
 ## 5. Core User Flows
