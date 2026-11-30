@@ -23,6 +23,27 @@ Password hashing uses `argon2_elixir`, which compiles a C NIF.
   Do not disable TLS verification, and do not add the file or the variable to
   the repository or `.env.example`.
 
+### Troubleshooting: Git dependency lock mismatch
+
+Symptom (observed intermittently with the Git-sourced `daisyui` and `heroicons`
+dependencies, in both the `dev` and `test` environments):
+
+```
+lock mismatch: the dependency is out of date. To fetch locked version run "mix deps.get"
+```
+
+1. Do not change `mix.lock` at first. Check the dependency's locked revision and
+   remote: the `daisyui` and `heroicons` entries in `mix.lock` must match the
+   checkout in `deps/<name>` (`git -C deps/<name> rev-parse HEAD` and
+   `git -C deps/<name> config --get remote.origin.url`).
+2. If the checkout and the lock entry are correct, run `mix deps.get` in the
+   affected environment (for example `MIX_ENV=test mix deps.get`), then retry the
+   original command.
+3. If the message recurs, capture Git diagnostics before running any recovery
+   step: rerun with `GIT_TRACE2_EVENT=<file>` set, and keep the Git stderr output.
+4. This is a workaround for an intermittent, observed symptom. The underlying cause
+   has not been established.
+
 Health check (liveness only, no database access): `GET /api/health` returns
 `{"status":"ok","service":"PingIT"}`.
 
