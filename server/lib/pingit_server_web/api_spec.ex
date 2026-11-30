@@ -65,7 +65,7 @@ defmodule PingitServerWeb.ApiSpec do
       "/api/v1/auth/password/forgot" => %PathItem{post: forgot_op()},
       "/api/v1/auth/password/reset" => %PathItem{post: reset_op()},
       "/api/v1/auth/session" => %PathItem{delete: logout_op()},
-      "/api/v1/me" => %PathItem{get: me_op()}
+      "/api/v1/me" => %PathItem{get: me_op(), patch: me_update_op()}
     }
   end
 
@@ -250,6 +250,38 @@ defmodule PingitServerWeb.ApiSpec do
     }
   end
 
+  defp me_update_op do
+    %Operation{
+      operationId: "updateMe",
+      tags: ["user"],
+      summary: "Update the current user's profile",
+      description:
+        "Requires the bearer token and `X-Device-Id`, as for `GET /api/v1/me`. Only " <>
+          "`display_name`, `timezone` and `locale` can change. An empty body returns the " <>
+          "current user unchanged. Server-owned fields (`settings`, `email`, `user_id`, " <>
+          "`hashed_password`, `confirmed_at`, `reminder_device_id`) and any other unknown " <>
+          "field are rejected with `422 validation_failed`, and nothing is changed.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [%Reference{"$ref": "#/components/parameters/DeviceId"}],
+      requestBody: %RequestBody{
+        required: false,
+        content: %{
+          "application/json" => %MediaType{schema: schema_ref("ProfileUpdateRequest")}
+        }
+      },
+      responses: %{
+        200 => json_response("The updated user.", schema_ref("MeResponse")),
+        401 => response_ref("Unauthorized"),
+        422 =>
+          json_response(
+            "Validation failed. Field names are the keys of `details`; values are messages " <>
+              "only and never echo the submitted value.",
+            schema_ref("ErrorEnvelope")
+          )
+      }
+    }
+  end
+
   # -- Components ----------------------------------------------------------------------
 
   defp components do
@@ -270,7 +302,7 @@ defmodule PingitServerWeb.ApiSpec do
           required: true,
           description:
             "Id of the device the session was created for (the `device.id` sent at login). " <>
-              "Case-insensitive. Required on `GET /api/v1/me` only.",
+              "Case-insensitive. Required on `GET /api/v1/me` and `PATCH /api/v1/me` only.",
           schema: %Schema{type: :string, format: :uuid}
         }
       },
@@ -497,6 +529,31 @@ defmodule PingitServerWeb.ApiSpec do
           }
         },
         example: %{token: "example-token-not-real", password: "example-password-not-real"}
+      },
+      "ProfileUpdateRequest" => %Schema{
+        title: "ProfileUpdateRequest",
+        type: :object,
+        additionalProperties: false,
+        description:
+          "Every property is optional; an empty object changes nothing. Keys other than these " <>
+            "three, including server-owned fields, are rejected with 422.",
+        properties: %{
+          display_name: %Schema{
+            type: :string,
+            description:
+              "At most 100 graphemes. Control characters are rejected. Blank values are rejected."
+          },
+          timezone: %Schema{
+            type: :string,
+            description: "A valid IANA time zone name, for example `Europe/Berlin`."
+          },
+          locale: %Schema{
+            type: :string,
+            enum: ["en"],
+            description: "Only `en` is supported at present."
+          }
+        },
+        example: %{display_name: "Example Name", timezone: "Europe/Berlin", locale: "en"}
       },
       "ForgotAccepted" => %Schema{
         title: "ForgotAccepted",

@@ -2,7 +2,7 @@
   "components": {
     "parameters": {
       "DeviceId": {
-        "description": "Id of the device the session was created for (the `device.id` sent at login). Case-insensitive. Required on `GET /api/v1/me` only.",
+        "description": "Id of the device the session was created for (the `device.id` sent at login). Case-insensitive. Required on `GET /api/v1/me` and `PATCH /api/v1/me` only.",
         "in": "header",
         "name": "X-Device-Id",
         "required": true,
@@ -248,6 +248,34 @@
           "user"
         ],
         "title": "MeResponse",
+        "type": "object"
+      },
+      "ProfileUpdateRequest": {
+        "additionalProperties": false,
+        "description": "Every property is optional; an empty object changes nothing. Keys other than these three, including server-owned fields, are rejected with 422.",
+        "example": {
+          "display_name": "Example Name",
+          "locale": "en",
+          "timezone": "Europe/Berlin"
+        },
+        "properties": {
+          "display_name": {
+            "description": "At most 100 graphemes. Control characters are rejected. Blank values are rejected.",
+            "type": "string"
+          },
+          "locale": {
+            "description": "Only `en` is supported at present.",
+            "enum": [
+              "en"
+            ],
+            "type": "string"
+          },
+          "timezone": {
+            "description": "A valid IANA time zone name, for example `Europe/Berlin`.",
+            "type": "string"
+          }
+        },
+        "title": "ProfileUpdateRequest",
         "type": "object"
       },
       "RegisterAccepted": {
@@ -706,6 +734,61 @@
           }
         ],
         "summary": "Current user",
+        "tags": [
+          "user"
+        ]
+      },
+      "patch": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Requires the bearer token and `X-Device-Id`, as for `GET /api/v1/me`. Only `display_name`, `timezone` and `locale` can change. An empty body returns the current user unchanged. Server-owned fields (`settings`, `email`, `user_id`, `hashed_password`, `confirmed_at`, `reminder_device_id`) and any other unknown field are rejected with `422 validation_failed`, and nothing is changed.",
+        "operationId": "updateMe",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileUpdateRequest"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            },
+            "description": "The updated user."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed. Field names are the keys of `details`; values are messages only and never echo the submitted value."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Update the current user's profile",
         "tags": [
           "user"
         ]

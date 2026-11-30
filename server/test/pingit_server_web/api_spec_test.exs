@@ -44,7 +44,7 @@ defmodule PingitServerWeb.ApiSpecTest do
       assert Map.keys(paths["/api/v1/auth/session"]) == ["delete"]
       assert Map.keys(paths["/api/v1/auth/password/forgot"]) == ["post"]
       assert Map.keys(paths["/api/v1/auth/password/reset"]) == ["post"]
-      assert Map.keys(paths["/api/v1/me"]) == ["get"]
+      assert Map.keys(paths["/api/v1/me"]) == ["get", "patch"]
     end
 
     test "bearerAuth is required on logout and me only", %{json: json} do
@@ -54,6 +54,7 @@ defmodule PingitServerWeb.ApiSpecTest do
       paths = json["paths"]
       assert paths["/api/v1/auth/session"]["delete"]["security"] == [%{"bearerAuth" => []}]
       assert paths["/api/v1/me"]["get"]["security"] == [%{"bearerAuth" => []}]
+      assert paths["/api/v1/me"]["patch"]["security"] == [%{"bearerAuth" => []}]
       assert paths["/api/health"]["get"]["security"] == []
       assert paths["/api/v1/auth/register"]["post"]["security"] == []
       assert paths["/api/v1/auth/login"]["post"]["security"] == []
@@ -67,6 +68,10 @@ defmodule PingitServerWeb.ApiSpecTest do
       paths = json["paths"]
 
       assert paths["/api/v1/me"]["get"]["parameters"] == [
+               %{"$ref" => "#/components/parameters/DeviceId"}
+             ]
+
+      assert paths["/api/v1/me"]["patch"]["parameters"] == [
                %{"$ref" => "#/components/parameters/DeviceId"}
              ]
 

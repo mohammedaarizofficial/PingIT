@@ -415,6 +415,18 @@ defmodule PingitServer.Accounts do
 
   def revoke_session(_), do: {:error, :unauthorized}
 
+  @doc """
+  Updates the caller's profile (M1-F S5). Only `display_name`, `timezone` and `locale` can
+  change; see `User.profile_changeset/2`. Returns `{:ok, user}`, or `{:error, changeset}` with
+  field errors that never echo submitted values.
+  """
+  @spec update_profile(User.t(), map()) :: {:ok, User.t()} | {:error, Ecto.Changeset.t()}
+  def update_profile(%User{} = user, attrs) when is_map(attrs) do
+    user
+    |> User.profile_changeset(attrs)
+    |> Repo.update()
+  end
+
   defp insert_hashed_user(changeset) do
     hashed = Password.hash(get_change(changeset, :password))
 

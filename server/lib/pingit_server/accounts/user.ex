@@ -77,6 +77,62 @@ defmodule PingitServer.Accounts.User do
 
   defp put_hashed_password(changeset), do: changeset
 
+  # Profile fields a user may change through PATCH /api/v1/me (M1-F S5).
+  @profile_fields [:display_name, :timezone, :locale]
+
+  # Server-owned fields. A request that names one of these is rejected on that field.
+  @restricted_profile_fields [
+    :settings,
+    :email,
+    :user_id,
+    :hashed_password,
+    :confirmed_at,
+    :reminder_device_id
+  ]
+
+  @doc """
+  Profile update (M1-F S5). Casts only `display_name`, `timezone` and `locale`, with the same
+  rules as registration. Empty params leave the user unchanged.
+
+  A key named in the server-owned list is rejected with a `"is not allowed"` error on that
+  field. Any other unknown key is rejected under `fields`. Request keys are compared with the
+  fixed lists above and are never converted to atoms.
+  """
+  def profile_changeset(user, attrs) when is_map(attrs) do
+    allowed = Enum.map(@profile_fields, &Atom.to_string/1)
+    keys = attrs |> Map.keys() |> Enum.map(&to_string/1)
+
+    user
+    |> cast(attrs, @profile_fields)
+    |> validate_required(@profile_fields)
+    |> validate_length(:display_name, max: @max_display_name_graphemes)
+    |> validate_display_name()
+    |> validate_timezone()
+    |> validate_inclusion(:locale, @supported_locales)
+    |> reject_restricted_profile_keys(keys -- allowed)
+  end
+
+  defp reject_restricted_profile_keys(changeset, unknown_keys) do
+    restricted =
+      Enum.flat_map(@restricted_profile_fields, fn field ->
+        if Atom.to_string(field) in unknown_keys, do: [field], else: []
+      end)
+
+    changeset =
+      Enum.reduce(restricted, changeset, fn field, acc ->
+        add_error(acc, field, "is not allowed")
+      end)
+
+    if Enum.any?(
+         unknown_keys,
+         &(&1 not in Enum.map(@restricted_profile_fields, fn f -> Atom.to_string(f) end))
+       ) do
+      add_error(changeset, :fields, "contains fields that are not allowed")
+    else
+      changeset
+    end
+  end
+
   @doc """
   Trusted, server-side writes only. Never call this with request params.
   """

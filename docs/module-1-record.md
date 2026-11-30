@@ -335,3 +335,26 @@ Routes (both public, `security: []`): `POST /api/v1/auth/password/forgot` and `P
 **Verification (executed).** Full sandboxed suite with warnings as errors: 459 passed, 20 excluded. Concurrency suite on `pingit_concurrency_test` with `TEST_DB_POOL_SIZE=44`: 19 passed. Fresh-startup test alone: 1 passed. Format check, Credo ("found no issues", 497 modules and functions), Dialyzer (0 errors) and `mix openapi.export --check` all passed. No test-only trigger or function remains in either test database.
 
 **Limitations.** The concurrency race for forgot is covered at the worker and limiter levels, not by an HTTP-level race test. Timing equivalence is not proven. The limiter is process-local. The DaisyUI cold-start retry was used where it occurred, with no dependency change. The DaisyUI cold-start issue recurred in earlier steps and was handled by retry only, without dependency changes.
+
+## M1-F S5 — profile update `PATCH /api/v1/me` (implemented and accepted by the owner)
+
+**Status: implemented and accepted.** At the time of S5 acceptance, S6 and S7 remained pending. Module 1 is not complete.
+
+**Behaviour.**
+- Allowed fields: `display_name`, `timezone`, `locale`. They use the same rules as registration: at most 100 graphemes for `display_name`, control characters rejected, IANA time-zone validation, and `en` as the only supported locale.
+- Restricted fields (`settings`, `email`, `user_id`, `hashed_password`, `confirmed_at`, `reminder_device_id`) and any other unknown field are rejected with `422 validation_failed` (owner-approved), and nothing is changed.
+- An empty body returns `200` with the current user and performs no database write.
+- A valid update returns `200` with the `{"user": …}` envelope.
+- A request without valid authentication, or failing the device check, returns the generic `401`.
+- The response contains only the six user fields. `hashed_password` and `settings` are never returned.
+
+**Implementation.** `User.profile_changeset/2` (restricted and unknown keys are compared with fixed lists, never converted to atoms); `Accounts.update_profile/2`; `MeController.update/2`; route `patch "/me"` in the existing `:authenticated` and `:device_checked` scope; OpenAPI `patch` operation and `ProfileUpdateRequest` schema; `shared/openapi/openapi.json` regenerated.
+
+**Verification (as reported).**
+- Full sandboxed suite with warnings as errors: 472 passed, 21 excluded.
+- Credo: no issues.
+- Dialyzer: 0 errors.
+- Format check and `mix openapi.export --check`: passed.
+- The concurrency suite and the fresh-startup suite were not run for this slice.
+
+**Known issue (unresolved).** The DaisyUI dependency lock mismatch recurred during this slice in both the dev and test environments. Retrying cleared it. No dependency was changed, and `mix deps.get` was not run. The root cause remains unestablished.

@@ -82,6 +82,7 @@ defmodule PingitServerWeb.Router do
     pipe_through [:api, :authenticated, :device_checked]
 
     get "/me", MeController, :show
+    patch "/me", MeController, :update
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
