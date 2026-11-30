@@ -54,5 +54,6 @@ defmodule PingitServer.Accounts.UserToken do
     |> unique_constraint(:token_hash, name: :user_tokens_token_hash_index)
     |> foreign_key_constraint(:user_id)
     |> foreign_key_constraint(:device_id)
+    |> foreign_key_constraint(:device_id, name: :user_tokens_device_owner_fkey)
   end
 end

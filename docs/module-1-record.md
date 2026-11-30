@@ -99,7 +99,7 @@ Resolved before acceptance:
 
 Deferred:
 - **M2 (M1-C1; legacy: task C):** the schema changesets cast ownership and security fields (`user_id`, `reminder_device_id`, `device_id`, `token_hash`, `revoked_at`, `settings`). M1-C1 must use explicit, per-operation changesets. (Commit `93c9a64` reports explicit changesets; this finding has not been re-reviewed or closed in this record.)
-- **M3 (M1-C1/M1-C2/M1-F; legacy: task C):** nothing in the database ensures that `reminder_device_id` or `user_tokens.device_id` belongs to the same user. Ownership checks belong to the endpoints (section 5.5). A composite foreign key is an option to decide. Update 2026-11-29: composite ownership FKs are approved in principle (D-FK1, `module-1-authentication.md` section 3; `ARCHITECTURE.md` D30). The migration is planned for M1-F S6 and is not implemented. This finding is not closed.
+- **M3 (M1-C1/M1-C2/M1-F; legacy: task C):** nothing in the database ensures that `reminder_device_id` or `user_tokens.device_id` belongs to the same user. Ownership checks belong to the endpoints (section 5.5). A composite foreign key is an option to decide. Update 2026-11-29: composite ownership FKs are approved in principle (D-FK1, `module-1-authentication.md` section 3; `ARCHITECTURE.md` D30). The composite ownership migrations were implemented in M1-F S6 and accepted by the owner (see the S6 record at the end of this file). The database-level guarantee is verified on the local test database only, not on production. Recording this finding as closed is left to the owner.
 - **L2:** the suite does not cover every NOT NULL column, or index presence (verified with ad hoc queries).
 - **L3:** no index on `users.reminder_device_id`.
 - **L4:** rollback is verified manually, not automated.
@@ -156,7 +156,7 @@ Date: 2026-11-29. Scope: documentation and API contract only. No application cod
 
 **Approved decisions** (recorded in `module-1-authentication.md` section 3, `ARCHITECTURE.md` D28–D30, `DATABASE_SCHEMA.md`):
 - D1 / D-P2: Oban for asynchronous reset-email delivery. Not installed. Dependency, configuration and migration belong to S1.
-- D2 / D-FK1: composite ownership FKs approved in principle. Migration requires existing-data validation and separate authorization (S6). Application-level ownership checks remain mandatory.
+- D2 / D-FK1: composite ownership FKs approved in principle, then implemented in S6 (accepted by the owner). Each target requires existing-data validation before migration. Application-level ownership checks remain mandatory.
 - D3 / D-P3: production email provider deferred. No provider or credentials selected. Production reset delivery is unavailable.
 - D4 / D-R3: a new reset request invalidates earlier unused reset tokens.
 - D5 / D-RL1: forgot 5/hour per IP and 3/hour per normalized email, before lookup; reset 20/15 minutes per IP only.
@@ -172,7 +172,7 @@ Date: 2026-11-29. Scope: documentation and API contract only. No application cod
 
 **Blockers and open items:**
 - Production email provider (D3): blocks production reset delivery and the production forgot route.
-- Composite FK migration (S6): needs existing-data validation and separate authorization. Not created.
+- Composite FK migration (S6): implemented and accepted by the owner, verified on `pingit_test` only. Production migration has not been executed. Per-target existing-data validation is required before each production run.
 - Oban installation and migration (S1): needs dependency approval at install time.
 - Device field list, `PUT` response shape and `DELETE` semantics are approved as documented in `API_SPEC.md` section 3 but are not yet verified by any test.
 - Retry counts and Oban pruning settings: S1 decisions.
@@ -358,3 +358,36 @@ Routes (both public, `security: []`): `POST /api/v1/auth/password/forgot` and `P
 - The concurrency suite and the fresh-startup suite were not run for this slice.
 
 **Known issue (unresolved).** The DaisyUI dependency lock mismatch recurred during this slice in both the dev and test environments. Retrying cleared it. No dependency was changed, and `mix deps.get` was not run. The root cause remains unestablished.
+
+## M1-F S6 — composite device-ownership constraints (implemented and accepted by the owner)
+
+**Status: implemented and accepted by the owner. Verified on the local test databases only. Production migration has not been executed.** S7 remains pending. Module 1 is not complete.
+
+**Behaviour.**
+- A reminder device must belong to the user who designates it: `users(id, reminder_device_id)` references `devices(user_id, id)` with `ON DELETE SET NULL (reminder_device_id)` (constraint `users_reminder_device_owner_fkey`).
+- A session token's device must belong to the same user: `user_tokens(user_id, device_id)` references `devices(user_id, id)` with `ON DELETE CASCADE` (constraint `user_tokens_device_owner_fkey`).
+- Deleting a user removes its devices and device-bound tokens. Deleting a reminder device clears only the reminder designation, and removes tokens bound to that device.
+- Device claims: an insert with `ON CONFLICT DO NOTHING` (no conflict target) absorbs any unique conflict. The claim then reads the row back. If no row exists, the claim is refused with `:device_unavailable`. A revoked device or a platform mismatch is refused as before.
+
+**Migrations.**
+- `20261130100001_add_device_owner_indexes_concurrently`: plain unique index `devices_user_id_id_index` on `(user_id, id)`, and `users_reminder_device_id_index`. Created `CONCURRENTLY`, with `@disable_ddl_transaction true`. Migration coordination stays enabled through `migration_lock: :pg_advisory_lock` in `config/config.exs`. `@disable_migration_lock` is not used.
+- `20261130100002_add_device_owner_composite_constraints_not_valid`: adds both composite foreign keys as `NOT VALID`, so new and updated rows are checked immediately and existing rows are not yet validated.
+- `20261130100003_validate_device_owner_composite_constraints`: validates both constraints, then drops `users_reminder_device_id_fkey` and `user_tokens_device_id_fkey`. The drops use no `IF EXISTS`.
+- Rollback: the `down/0` functions of migrations 2 and 3 deliberately raise. Automatic rollback is unsupported. Reversal requires a separately reviewed and explicitly authorized manual plan (`DATABASE_SCHEMA.md`, M1-F ownership constraints).
+
+**Changesets.** `User.server_changeset/2` and `UserToken.server_changeset/2` keep the default foreign-key declarations and add the explicit composite constraint names, so cross-user references return changeset errors.
+
+**Verification (local test databases only).**
+- Focused ownership tests on `pingit_test` (`device_owner_constraints_test.exs`): 6 passed. The database-level tests assert SQLSTATE `23503` and the exact constraint names.
+- Full backend suite on `pingit_test` with warnings as errors: 478 passed, 21 excluded.
+- Full concurrency selection on `pingit_concurrency_test` with `TEST_DB_POOL_SIZE=44`: 20 passed, 479 excluded.
+- Targeted reproduction of the same-user, same-device race (`concurrency_test.exs:308`), seeds 101–110: 10 of 10 passed.
+- Format check, development compile with warnings as errors, Credo (no issues), Dialyzer (0 errors) and `mix openapi.export --check` (up to date): all passed.
+
+**Earlier findings, recorded for history.** The first run of the concurrency suite failed once at `concurrency_test.exs:308` with an unhandled `Ecto.ConstraintError` on `devices_user_id_id_index`. The cause was the claim insert's arbiter-only `ON CONFLICT (id)` clause, which does not absorb a conflict on the new composite index. The correction is in `devices.ex`. One of the later reruns in this session (iteration 7, seed 107) produced no output. The log cannot show its cause, and the run was not retried with different settings. The cause is unconfirmed. The same seed passed in a later run.
+
+**Limitations and remaining work.**
+- Production PostgreSQL version: the owner confirmed PostgreSQL 15 or later, which the column-list `SET NULL` requires. This confirmation is not a migration run.
+- Production and every other non-test database: migrations 1–3 have not been executed. Each target needs existing-data validation before migration 2, and separate authorization.
+- The DaisyUI dependency lock mismatch recurred during these runs and is not resolved. Its root cause is unestablished.
+- The two-user claim race in `concurrency_test.exs` is not affected by the composite index, because the two claims carry different `user_id` values. The same-user race is the test at line 308.

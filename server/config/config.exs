@@ -11,6 +11,13 @@ config :pingit_server,
   ecto_repos: [PingitServer.Repo],
   generators: [timestamp_type: :utc_datetime_usec, binary_id: true]
 
+# Migration coordination for every environment. The default :table_lock wraps each migration
+# in a transaction, which PostgreSQL does not allow for CREATE INDEX CONCURRENTLY (M1-F S6
+# migration A). :pg_advisory_lock coordinates migrators with a session advisory lock instead,
+# and keeps the migration lock enabled. Elixir config merges this with the per-environment
+# repo settings in dev.exs, test.exs and runtime.exs.
+config :pingit_server, PingitServer.Repo, migration_lock: :pg_advisory_lock
+
 # Configure the endpoint
 config :pingit_server, PingitServerWeb.Endpoint,
   url: [host: "localhost"],

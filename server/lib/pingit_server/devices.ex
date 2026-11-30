@@ -25,8 +25,10 @@ defmodule PingitServer.Devices do
   `{:error, :device_unavailable}` for a device owned by another user or any revoked
   device. Returns `{:error, changeset}` for invalid attributes.
 
-  The insert uses `ON CONFLICT (id) DO NOTHING`, so two simultaneous claims for the
-  same new id leave exactly one owner. The owner is then read back to decide.
+  The insert uses `ON CONFLICT DO NOTHING` without a conflict target, so a unique conflict on
+  any index (the primary key, the `(user_id, id)` ownership index, or the push-token index)
+  is ignored rather than raised. The row is then read back to decide: if no row exists, the
+  insert was ignored and the claim is refused with `{:error, :device_unavailable}`.
   """
   @spec claim_for_user(User.t(), map()) ::
           {:ok, Device.t()} | {:error, :device_unavailable} | {:error, Ecto.Changeset.t()}
@@ -42,7 +44,7 @@ defmodule PingitServer.Devices do
     if changeset.valid? do
       device_id = get_field(changeset, :id)
 
-      case Repo.insert(changeset, on_conflict: :nothing, conflict_target: :id) do
+      case Repo.insert(changeset, on_conflict: :nothing) do
         {:ok, _} -> finish_claim(device_id, user_id, changeset, now)
         {:error, failed} -> {:error, failed}
       end
@@ -54,7 +56,7 @@ defmodule PingitServer.Devices do
   def claim_for_user(_user, _attrs), do: {:error, :device_unavailable}
 
   defp finish_claim(device_id, user_id, changeset, now) do
-    case Repo.get!(Device, device_id) do
+    case Repo.get(Device, device_id) do
       %Device{user_id: ^user_id, revoked_at: nil} = device ->
         refresh_for_platform(device, get_field(changeset, :platform), changeset, now)
 

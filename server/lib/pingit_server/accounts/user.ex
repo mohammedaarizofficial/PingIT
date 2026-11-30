@@ -151,6 +151,7 @@ defmodule PingitServer.Accounts.User do
     |> validate_required([:email, :hashed_password, :display_name, :timezone])
     |> unique_constraint(:email, name: :users_email_index)
     |> foreign_key_constraint(:reminder_device_id)
+    |> foreign_key_constraint(:reminder_device_id, name: :users_reminder_device_owner_fkey)
   end
 
   defp validate_email(changeset) do
