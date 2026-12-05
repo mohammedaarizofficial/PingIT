@@ -322,6 +322,100 @@ defmodule PingitServerWeb.ApiContractTest do
     end
   end
 
+  describe "device management (M1-F S7)" do
+    test "PUT /me/reminder-device 200 matches MeResponse; 404 and 422 match their documented responses",
+         %{conn: conn, spec: spec} do
+      session = create_session()
+      other = create_session()
+
+      ok =
+        conn
+        |> authed(session)
+        |> put(~p"/api/v1/me/reminder-device", %{"device_id" => session.device.id})
+
+      assert_contract(ok, spec, :put, "/api/v1/me/reminder-device")
+
+      foreign =
+        build_conn()
+        |> authed(session)
+        |> put(~p"/api/v1/me/reminder-device", %{"device_id" => other.device.id})
+
+      assert_contract(foreign, spec, :put, "/api/v1/me/reminder-device")
+      assert_error(foreign, 404, "not_found")
+
+      invalid =
+        build_conn()
+        |> authed(session)
+        |> put(~p"/api/v1/me/reminder-device", %{"device_id" => nil})
+
+      assert_contract(invalid, spec, :put, "/api/v1/me/reminder-device")
+      assert_error(invalid, 422, "validation_failed")
+    end
+
+    test "GET /devices 200 matches DevicesResponse", %{conn: conn, spec: spec} do
+      session = create_session()
+      conn = conn |> authed(session) |> get(~p"/api/v1/devices")
+
+      assert_contract(conn, spec, :get, "/api/v1/devices")
+      assert [%{"id" => _}] = json_response(conn, 200)["devices"]
+    end
+
+    test "GET /devices/{id} 200 matches DeviceResponse and 404 matches ErrorEnvelope",
+         %{conn: conn, spec: spec} do
+      session = create_session()
+
+      ok = conn |> authed(session) |> get(~p"/api/v1/devices/#{session.device.id}")
+      assert_contract(ok, spec, :get, "/api/v1/devices/{id}")
+
+      missing =
+        build_conn() |> authed(session) |> get(~p"/api/v1/devices/#{Ecto.UUID.generate()}")
+
+      assert_contract(missing, spec, :get, "/api/v1/devices/{id}")
+      assert_error(missing, 404, "not_found")
+    end
+
+    test "PUT /devices/{id} 200 matches DeviceResponse; 422 and 404 match ErrorEnvelope",
+         %{conn: conn, spec: spec} do
+      session = create_session()
+      update = %{"app_version" => "2.0.0", "os_version" => "18.0", "model" => "iPad"}
+
+      ok = conn |> authed(session) |> put(~p"/api/v1/devices/#{session.device.id}", update)
+      assert_contract(ok, spec, :put, "/api/v1/devices/{id}")
+
+      restricted =
+        build_conn()
+        |> authed(session)
+        |> put(~p"/api/v1/devices/#{session.device.id}", Map.put(update, "push_token", "x"))
+
+      assert_contract(restricted, spec, :put, "/api/v1/devices/{id}")
+      assert_error(restricted, 422, "validation_failed")
+
+      missing =
+        build_conn()
+        |> authed(session)
+        |> put(~p"/api/v1/devices/#{Ecto.UUID.generate()}", update)
+
+      assert_contract(missing, spec, :put, "/api/v1/devices/{id}")
+      assert_error(missing, 404, "not_found")
+    end
+
+    test "DELETE /devices/{id} 204 has no body; 404 matches ErrorEnvelope",
+         %{conn: conn, spec: spec} do
+      session = create_session()
+      other = session_for(session.user)
+
+      ok = conn |> authed(session) |> delete(~p"/api/v1/devices/#{other.device.id}")
+      assert_contract(ok, spec, :delete, "/api/v1/devices/{id}")
+      assert ok.resp_body == ""
+
+      again =
+        build_conn() |> authed(session) |> delete(~p"/api/v1/devices/#{other.device.id}")
+
+      assert_contract(again, spec, :delete, "/api/v1/devices/{id}")
+      assert_error(again, 404, "not_found")
+    end
+  end
+
   test "404 uses the ErrorEnvelope schema", %{conn: conn, spec: spec} do
     conn = get(conn, "/api/v1/does-not-exist")
     assert_error(conn, 404, "not_found")

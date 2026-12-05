@@ -16,6 +16,9 @@ defmodule PingitServerWeb.FallbackController do
 
   def call(conn, {:error, :device_unavailable}), do: send_error(conn, 422, %{})
 
+  # Device management (M1-F S7): foreign, missing, revoked and malformed ids share one body.
+  def call(conn, {:error, :not_found}), do: send_error(conn, 404, %{})
+
   # Password reset: one generic message for every unusable token (M1-F S4, approved D6).
   def call(conn, {:error, :invalid_token}) do
     send_error(conn, 422, %{token: ["is invalid or has expired"]})

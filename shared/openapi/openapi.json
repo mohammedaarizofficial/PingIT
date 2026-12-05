@@ -2,7 +2,7 @@
   "components": {
     "parameters": {
       "DeviceId": {
-        "description": "Id of the device the session was created for (the `device.id` sent at login). Case-insensitive. Required on `GET /api/v1/me` and `PATCH /api/v1/me` only.",
+        "description": "Id of the device the session was created for (the `device.id` sent at login). Case-insensitive. Required on `GET` and `PATCH /api/v1/me`, `PUT /api/v1/me/reminder-device` and every `/api/v1/devices` route.",
         "in": "header",
         "name": "X-Device-Id",
         "required": true,
@@ -22,6 +22,16 @@
           }
         },
         "description": "Malformed request, for example a malformed JSON body."
+      },
+      "NotFound": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "The resource was not found. The same body is returned for a foreign, missing, revoked or malformed id, so existence is not revealed."
       },
       "RateLimited": {
         "content": {
@@ -66,6 +76,46 @@
       }
     },
     "schemas": {
+      "Device": {
+        "description": "A device the caller owns. Never includes `user_id`, `push_token`, `capabilities` or revocation data.",
+        "properties": {
+          "app_version": {
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "last_seen_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "os_version": {
+            "type": "string"
+          },
+          "platform": {
+            "enum": [
+              "ios",
+              "android"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "platform",
+          "app_version",
+          "os_version",
+          "model",
+          "last_seen_at"
+        ],
+        "title": "Device",
+        "type": "object"
+      },
       "DeviceInfo": {
         "description": "The signing-in device. The string fields must not contain control characters; no length limit is enforced.",
         "properties": {
@@ -99,6 +149,60 @@
           "model"
         ],
         "title": "DeviceInfo",
+        "type": "object"
+      },
+      "DeviceResponse": {
+        "properties": {
+          "device": {
+            "$ref": "#/components/schemas/Device"
+          }
+        },
+        "required": [
+          "device"
+        ],
+        "title": "DeviceResponse",
+        "type": "object"
+      },
+      "DeviceUpdateRequest": {
+        "additionalProperties": false,
+        "description": "Full replacement of the three editable fields. Any other key is rejected with 422.",
+        "example": {
+          "app_version": "1.0.1",
+          "model": "iPhone",
+          "os_version": "17.1"
+        },
+        "properties": {
+          "app_version": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "os_version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "app_version",
+          "os_version",
+          "model"
+        ],
+        "title": "DeviceUpdateRequest",
+        "type": "object"
+      },
+      "DevicesResponse": {
+        "properties": {
+          "devices": {
+            "items": {
+              "$ref": "#/components/schemas/Device"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "title": "DevicesResponse",
         "type": "object"
       },
       "ErrorEnvelope": {
@@ -335,6 +439,25 @@
           "timezone"
         ],
         "title": "RegisterRequest",
+        "type": "object"
+      },
+      "ReminderDeviceRequest": {
+        "additionalProperties": false,
+        "description": "The body accepts only `device_id`. Any other key is rejected with 422.",
+        "example": {
+          "device_id": "00000000-0000-4000-8000-000000000000"
+        },
+        "properties": {
+          "device_id": {
+            "description": "An active device owned by the caller.",
+            "format": "uuid",
+            "type": "string"
+          }
+        },
+        "required": [
+          "device_id"
+        ],
+        "title": "ReminderDeviceRequest",
         "type": "object"
       },
       "ResetPasswordRequest": {
@@ -702,6 +825,199 @@
         ]
       }
     },
+    "/api/v1/devices": {
+      "get": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Requires the bearer token and `X-Device-Id`. Returns only the caller's active devices, newest first. Revoked devices and other users' devices are never included.",
+        "operationId": "listDevices",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevicesResponse"
+                }
+              }
+            },
+            "description": "The caller's active devices."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the caller's active devices",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
+    "/api/v1/devices/{id}": {
+      "delete": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Soft-revokes the device (it is not physically deleted), revokes its session tokens and clears the reminder designation if it points at this device, all in one transaction. Revoking the caller's own current device is allowed; that token then fails authentication. A foreign, missing or already revoked id returns `404 not_found`.",
+        "operationId": "revokeDevice",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "description": "Device id (UUID). A malformed id is treated like a missing one and returns `404`.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Device revoked. No response body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Revoke a device",
+        "tags": [
+          "devices"
+        ]
+      },
+      "get": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Requires the bearer token and `X-Device-Id`. Returns an active device owned by the caller. A foreign, missing, revoked or malformed id returns the same `404 not_found`.",
+        "operationId": "getDevice",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "description": "Device id (UUID). A malformed id is treated like a missing one and returns `404`.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResponse"
+                }
+              }
+            },
+            "description": "The device."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get one of the caller's devices",
+        "tags": [
+          "devices"
+        ]
+      },
+      "put": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Full replacement of `app_version`, `os_version` and `model`; all three are required. Any other field, including `id`, `platform`, `push_token`, `capabilities`, `last_seen_at` and `user_id`, is rejected with `422 validation_failed` and nothing changes. A foreign, missing, revoked or malformed id returns `404 not_found`.",
+        "operationId": "updateDevice",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "description": "Device id (UUID). A malformed id is treated like a missing one and returns `404`.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeviceUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeviceResponse"
+                }
+              }
+            },
+            "description": "The updated device."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed: a required field is missing or invalid, or a field is not allowed."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Replace a device's editable metadata",
+        "tags": [
+          "devices"
+        ]
+      }
+    },
     "/api/v1/me": {
       "get": {
         "callbacks": {},
@@ -789,6 +1105,66 @@
           }
         ],
         "summary": "Update the current user's profile",
+        "tags": [
+          "user"
+        ]
+      }
+    },
+    "/api/v1/me/reminder-device": {
+      "put": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Requires the bearer token and `X-Device-Id`. The device must be an active device of the caller. A foreign, missing or revoked device returns the same `404 not_found`, and nothing changes. The body accepts only `device_id`.",
+        "operationId": "updateReminderDevice",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderDeviceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MeResponse"
+                }
+              }
+            },
+            "description": "The updated user."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed: `device_id` missing, null or not a UUID, or an unknown field."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Designate the reminder device",
         "tags": [
           "user"
         ]

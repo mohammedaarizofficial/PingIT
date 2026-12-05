@@ -391,3 +391,54 @@ Routes (both public, `security: []`): `POST /api/v1/auth/password/forgot` and `P
 - Production and every other non-test database: migrations 1–3 have not been executed. Each target needs existing-data validation before migration 2, and separate authorization.
 - The DaisyUI dependency lock mismatch recurred during these runs and is not resolved. Its root cause is unestablished.
 - The two-user claim race in `concurrency_test.exs` is not affected by the composite index, because the two claims carry different `user_id` values. The same-user race is the test at line 308.
+
+## M1-F S7 — reminder device and device management (verified; owner acceptance pending)
+
+**Status: implemented and verified on the local test database (`pingit_test` and `pingit_concurrency_test`). Not committed. Owner acceptance pending. Module 1 is not complete: the completion review (G) and the physical-device checks are outstanding.**
+
+**Behaviour.**
+- `GET /api/v1/devices`: the caller's active devices only, newest first. Revoked and foreign devices are excluded.
+- `GET /api/v1/devices/{id}`, `PUT /api/v1/devices/{id}`, `DELETE /api/v1/devices/{id}`: foreign, missing, revoked and malformed ids return the same `404 not_found`, with identical bodies for each method.
+- `PUT /api/v1/devices/{id}`: update-only. All three of `app_version`, `os_version` and `model` are required. Any other key, including `id`, `platform`, `push_token`, `capabilities`, `last_seen_at` or `user_id`, is refused with `422`, and nothing changes. There is no device create route; creation stays in the login claim flow.
+- `DELETE /api/v1/devices/{id}`: soft-revokes the device, revokes its session tokens, and clears the user's reminder designation if it points at this device. All three happen in one transaction. Returns `204`.
+- `PUT /api/v1/me/reminder-device` with `{device_id}`: designates an active device of the caller. A foreign, missing or revoked device returns `404`. A missing, null, malformed or extra key returns `422`.
+
+**Concurrency and locking.** Designation, revocation and `issue_session/2` take the user row first, then the device row, then the token rows. `update_metadata/3` takes only the device row. The lock order is therefore consistent, and the metadata path cannot deadlock with the others. A revoked device cannot be reactivated by login (`claim_for_user/2` refuses it), cannot authenticate (`find_active_session/1` joins on `revoked_at IS NULL`), and cannot be designated.
+
+**Code.** `server/lib/pingit_server/devices.ex` (`list_active/1`, `get_active/2`, `update_metadata/3`, `revoke_device/2`, `designate_reminder_device/2`), `server/lib/pingit_server_web/controllers/device_controller.ex`, `device_json.ex`, `me_controller.ex` (`reminder_device/2`), the S7 routes in `router.ex`, the S7 clause in `fallback_controller.ex`, and the OpenAPI operations and schemas in `api_spec.ex`.
+
+**Verification run (2026-12-05).** Environment: Docker Postgres 18 (`pingit-postgres`, healthy), `.env` loaded into each command's environment with values not printed, Windows, Elixir 1.20.5 / OTP 29. Each command was re-run on the known intermittent `daisyui` lock-check message, as recorded above.
+
+Commands:
+```
+MIX_ENV=test mix test --only concurrency
+MIX_ENV=test mix test --only concurrency --trace        (test-name confirmation)
+MIX_ENV=test mix test test/pingit_server/devices_management_test.exs \
+  test/pingit_server/devices_rollback_test.exs \
+  test/pingit_server_web/controllers/device_controller_test.exs \
+  test/pingit_server_web/controllers/reminder_device_test.exs
+MIX_ENV=test mix format --check-formatted <the 12 files below>
+```
+
+Results:
+- Concurrency selection: **23 passed, 0 failed, 693 excluded** (excluded by the `:concurrency` selection, not skipped). The 23 include the three S7 race tests, each confirmed by name in the `--trace` output:
+  - `designating and revoking one device at once cannot leave a revoked device designated`
+  - `login and reminder-device designation at once complete without deadlock`
+  - `login and device revocation at once leave the device revoked with no usable session` (added in this round)
+- Four S7 files: **43 passed, 0 failed, 0 excluded** (`devices_management_test` 17, `devices_rollback_test` 3, `device_controller_test` 19, `reminder_device_test` 4).
+- Formatting: `mix format --check-formatted` passed (exit 0) on the 12 S7-related files: `devices.ex`, `device_controller.ex`, `device_json.ex`, `me_controller.ex`, `fallback_controller.ex`, `router.ex`, `api_spec.ex`, `concurrency_test.exs`, `devices_management_test.exs`, `devices_rollback_test.exs`, `device_controller_test.exs`, `reminder_device_test.exs`.
+- Failures: none.
+
+**Review conclusion (read-only code review, 2026-12-05).** S7 meets its documented acceptance criteria in `module-1-authentication.md` §17 S7 and §18: atomic ownership checks, device listing, update-only metadata, revocation that clears the designation, identical `404` for foreign, missing and revoked devices, rollback on failure, and BOLA coverage. No Critical or High findings.
+
+Findings:
+- **Medium (addressed):** login versus revocation had no dedicated concurrency test. The test is now present and passes.
+- **Low (open):**
+  - `devices.ex` `claim_for_user/2` → `refresh/3`: the login refresh updates device metadata without the device row lock that `update_metadata/3` takes. A concurrent metadata update can be overwritten silently (last write wins). No authorization impact.
+  - `devices.ex` `parse_device_id/1`: a malformed `device_id` in `PUT /me/reminder-device` returns `422`, while a malformed path id returns `404`. This is documented and does not reveal ownership.
+  - `devices.ex` `revoke_locked/2`: the device update's `WHERE` clause has no `user_id` predicate, and the `lock_user/1` result is unchecked. Both are safe today because the row was locked through an owner-filtered query first. This is a defence-in-depth gap.
+  - `accounts/user.ex` `server_changeset/2`: designation requires `email`, `hashed_password`, `display_name` and `timezone` to be present on the user row, and the changeset casts a broader field set. Not reachable from request parameters.
+
+**Not verified in this run.** The `api_contract_test.exs` section "device management (M1-F S7)" was not part of the verification commands above. It is uncommitted and should be run before the commit.
+
+**Remaining before owner acceptance.** Commit S7 separately from the reminder and interpretation work. Run the `api_contract_test.exs` S7 section. Record the owner's acceptance. Run the Module 1 completion review (G) and the physical-device checks.

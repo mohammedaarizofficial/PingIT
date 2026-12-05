@@ -83,6 +83,13 @@ defmodule PingitServerWeb.Router do
 
     get "/me", MeController, :show
     patch "/me", MeController, :update
+
+    put "/me/reminder-device", MeController, :reminder_device
+
+    get "/devices", DeviceController, :index
+    get "/devices/:id", DeviceController, :show
+    put "/devices/:id", DeviceController, :update
+    delete "/devices/:id", DeviceController, :delete
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development

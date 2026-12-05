@@ -15,7 +15,10 @@ defmodule PingitServerWeb.ApiSpecTest do
     "/api/v1/auth/password/reset",
     "/api/v1/auth/register",
     "/api/v1/auth/session",
-    "/api/v1/me"
+    "/api/v1/devices",
+    "/api/v1/devices/{id}",
+    "/api/v1/me",
+    "/api/v1/me/reminder-device"
   ]
 
   @stale "shared/openapi/openapi.json is out of date. Regenerate it with: mix openapi.export"
@@ -32,7 +35,7 @@ defmodule PingitServerWeb.ApiSpecTest do
       assert [%{"url" => "http://localhost:4000"}] = json["servers"]
     end
 
-    test "documents exactly the seven API paths and nothing else", %{json: json} do
+    test "documents exactly the listed API paths and nothing else", %{json: json} do
       assert json["paths"] |> Map.keys() |> Enum.sort() == @documented_paths
     end
 
@@ -45,9 +48,12 @@ defmodule PingitServerWeb.ApiSpecTest do
       assert Map.keys(paths["/api/v1/auth/password/forgot"]) == ["post"]
       assert Map.keys(paths["/api/v1/auth/password/reset"]) == ["post"]
       assert Map.keys(paths["/api/v1/me"]) == ["get", "patch"]
+      assert Map.keys(paths["/api/v1/me/reminder-device"]) == ["put"]
+      assert Map.keys(paths["/api/v1/devices"]) == ["get"]
+      assert Map.keys(paths["/api/v1/devices/{id}"]) == ["delete", "get", "put"]
     end
 
-    test "bearerAuth is required on logout and me only", %{json: json} do
+    test "bearerAuth is required on every authenticated route", %{json: json} do
       scheme = json["components"]["securitySchemes"]["bearerAuth"]
       assert %{"scheme" => "bearer", "type" => "http"} = scheme
 
@@ -55,12 +61,19 @@ defmodule PingitServerWeb.ApiSpecTest do
       assert paths["/api/v1/auth/session"]["delete"]["security"] == [%{"bearerAuth" => []}]
       assert paths["/api/v1/me"]["get"]["security"] == [%{"bearerAuth" => []}]
       assert paths["/api/v1/me"]["patch"]["security"] == [%{"bearerAuth" => []}]
+      assert paths["/api/v1/me/reminder-device"]["put"]["security"] == [%{"bearerAuth" => []}]
+      assert paths["/api/v1/devices"]["get"]["security"] == [%{"bearerAuth" => []}]
+
+      for method <- ["get", "put", "delete"] do
+        assert paths["/api/v1/devices/{id}"][method]["security"] == [%{"bearerAuth" => []}]
+      end
+
       assert paths["/api/health"]["get"]["security"] == []
       assert paths["/api/v1/auth/register"]["post"]["security"] == []
       assert paths["/api/v1/auth/login"]["post"]["security"] == []
     end
 
-    test "X-Device-Id is documented on /me only", %{json: json} do
+    test "X-Device-Id is documented on every device-checked route", %{json: json} do
       param = json["components"]["parameters"]["DeviceId"]
       assert %{"name" => "X-Device-Id", "in" => "header", "required" => true} = param
       assert param["schema"] == %{"type" => "string", "format" => "uuid"}
@@ -74,6 +87,22 @@ defmodule PingitServerWeb.ApiSpecTest do
       assert paths["/api/v1/me"]["patch"]["parameters"] == [
                %{"$ref" => "#/components/parameters/DeviceId"}
              ]
+
+      assert paths["/api/v1/me/reminder-device"]["put"]["parameters"] == [
+               %{"$ref" => "#/components/parameters/DeviceId"}
+             ]
+
+      assert paths["/api/v1/devices"]["get"]["parameters"] == [
+               %{"$ref" => "#/components/parameters/DeviceId"}
+             ]
+
+      for method <- ["get", "put", "delete"] do
+        assert [
+                 %{"$ref" => "#/components/parameters/DeviceId"},
+                 %{"name" => "id", "in" => "path"}
+               ] =
+                 paths["/api/v1/devices/{id}"][method]["parameters"]
+      end
 
       for {path, method} <- [
             {"/api/health", "get"},

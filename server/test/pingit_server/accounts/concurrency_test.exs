@@ -359,4 +359,88 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
 
     assert %Device{user_id: ^winner_id} = Repo.get!(Device, device_id)
   end
+
+  # M1-F S7: designation and revocation both take the user row, then the device row. The
+  # device row is held by the gate, so both calls queue behind it. Whichever runs first, a
+  # revoked device must never remain designated, and neither call may deadlock.
+  test "designating and revoking one device at once cannot leave a revoked device designated" do
+    user = register!("race.designate#{System.unique_integer([:positive])}@example.com")
+    {:ok, device} = Devices.claim_for_user(user, device_params(Ecto.UUID.generate()))
+
+    results =
+      run_at_once(2, {:row_lock, device.id}, fn
+        1 -> Devices.designate_reminder_device(user, %{"device_id" => device.id})
+        2 -> Devices.revoke_device(user, device.id)
+      end)
+
+    assert [designate, revoke] = results
+    assert revoke == {:ok, :revoked}
+    assert match?({:ok, %User{}}, designate) or designate == {:error, :not_found}
+
+    assert %Device{revoked_at: %DateTime{}} = Repo.get!(Device, device.id)
+    assert Repo.get!(User, user.id).reminder_device_id == nil
+  end
+
+  # M1-F S7: login (issue_session/2) and designation both lock the user row first, then the
+  # device row, so they queue in the same order behind the gate. Both must complete without a
+  # deadlock, leave a valid session and record the designation.
+  test "login and reminder-device designation at once complete without deadlock" do
+    user = register!("race.login#{System.unique_integer([:positive])}@example.com")
+    {:ok, device} = Devices.claim_for_user(user, device_params(Ecto.UUID.generate()))
+
+    results =
+      run_at_once(2, {:row_lock, device.id}, fn
+        1 -> Accounts.issue_session(user, device)
+        2 -> Devices.designate_reminder_device(user, %{"device_id" => device.id})
+      end)
+
+    assert [{:ok, %{token: token}}, {:ok, %User{reminder_device_id: designated}}] = results
+    assert designated == device.id
+    assert Repo.get!(User, user.id).reminder_device_id == device.id
+    assert {:ok, _} = Accounts.verify_session(token)
+  end
+
+  # M1-F S7 finding (S7 review, Medium): login and device revocation both queue behind a device
+  # row lock. issue_session/2 takes the user row, then the device row. revoke_device/2 takes the
+  # same two locks in the same order. Whichever commits first, the final state must hold: the
+  # device is revoked, no session token for it is still active, and a token issued before the
+  # revocation (if any) no longer authenticates.
+  test "login and device revocation at once leave the device revoked with no usable session" do
+    user = register!("race.revoke#{System.unique_integer([:positive])}@example.com")
+    {:ok, device} = Devices.claim_for_user(user, device_params(Ecto.UUID.generate()))
+
+    results =
+      run_at_once(2, {:row_lock, device.id}, fn
+        1 -> Accounts.issue_session(user, device)
+        2 -> Devices.revoke_device(user, device.id)
+      end)
+
+    assert [login, revoke] = results
+    assert revoke == {:ok, :revoked}
+
+    # Either login ran first (a session was issued and then revoked) or revocation ran first
+    # (login was refused). Both are correct; the database state below is what must hold.
+    case login do
+      {:ok, %{token: token}} ->
+        assert {:error, :unauthorized} = Accounts.verify_session(token)
+
+      {:error, :device_unavailable} ->
+        :ok
+    end
+
+    assert %Device{revoked_at: %DateTime{}} = Repo.get!(Device, device.id)
+    assert Repo.get!(User, user.id).reminder_device_id == nil
+
+    active_sessions =
+      Repo.aggregate(
+        from(t in UserToken,
+          where:
+            t.device_id == ^device.id and t.user_id == ^user.id and t.context == "session" and
+              is_nil(t.revoked_at)
+        ),
+        :count
+      )
+
+    assert active_sessions == 0
+  end
 end

@@ -2,6 +2,7 @@ defmodule PingitServerWeb.MeController do
   use PingitServerWeb, :controller
 
   alias PingitServer.Accounts
+  alias PingitServer.Devices
 
   action_fallback PingitServerWeb.FallbackController
 
@@ -17,6 +18,17 @@ defmodule PingitServerWeb.MeController do
     case Accounts.update_profile(conn.assigns.current_user, params) do
       {:ok, user} -> render(conn, :show, user: user)
       {:error, %Ecto.Changeset{} = changeset} -> {:error, changeset}
+    end
+  end
+
+  @doc """
+  PUT /api/v1/me/reminder-device (M1-F S7). Designates one of the caller's active devices as
+  the reminder device. Foreign, missing and revoked devices return the same `404`.
+  """
+  def reminder_device(conn, params) do
+    case Devices.designate_reminder_device(conn.assigns.current_user, params) do
+      {:ok, user} -> render(conn, :show, user: user)
+      {:error, reason} -> {:error, reason}
     end
   end
 end

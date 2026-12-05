@@ -65,7 +65,14 @@ defmodule PingitServerWeb.ApiSpec do
       "/api/v1/auth/password/forgot" => %PathItem{post: forgot_op()},
       "/api/v1/auth/password/reset" => %PathItem{post: reset_op()},
       "/api/v1/auth/session" => %PathItem{delete: logout_op()},
-      "/api/v1/me" => %PathItem{get: me_op(), patch: me_update_op()}
+      "/api/v1/me" => %PathItem{get: me_op(), patch: me_update_op()},
+      "/api/v1/me/reminder-device" => %PathItem{put: reminder_device_op()},
+      "/api/v1/devices" => %PathItem{get: devices_index_op()},
+      "/api/v1/devices/{id}" => %PathItem{
+        get: device_show_op(),
+        put: device_update_op(),
+        delete: device_delete_op()
+      }
     }
   end
 
@@ -282,6 +289,142 @@ defmodule PingitServerWeb.ApiSpec do
     }
   end
 
+  defp reminder_device_op do
+    %Operation{
+      operationId: "updateReminderDevice",
+      tags: ["user"],
+      summary: "Designate the reminder device",
+      description:
+        "Requires the bearer token and `X-Device-Id`. The device must be an active device of " <>
+          "the caller. A foreign, missing or revoked device returns the same `404 not_found`, " <>
+          "and nothing changes. The body accepts only `device_id`.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [%Reference{"$ref": "#/components/parameters/DeviceId"}],
+      requestBody: %RequestBody{
+        required: true,
+        content: %{
+          "application/json" => %MediaType{schema: schema_ref("ReminderDeviceRequest")}
+        }
+      },
+      responses: %{
+        200 => json_response("The updated user.", schema_ref("MeResponse")),
+        401 => response_ref("Unauthorized"),
+        404 => response_ref("NotFound"),
+        422 =>
+          json_response(
+            "Validation failed: `device_id` missing, null or not a UUID, or an unknown field.",
+            schema_ref("ErrorEnvelope")
+          )
+      }
+    }
+  end
+
+  defp devices_index_op do
+    %Operation{
+      operationId: "listDevices",
+      tags: ["devices"],
+      summary: "List the caller's active devices",
+      description:
+        "Requires the bearer token and `X-Device-Id`. Returns only the caller's active devices, " <>
+          "newest first. Revoked devices and other users' devices are never included.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [%Reference{"$ref": "#/components/parameters/DeviceId"}],
+      responses: %{
+        200 => json_response("The caller's active devices.", schema_ref("DevicesResponse")),
+        401 => response_ref("Unauthorized")
+      }
+    }
+  end
+
+  defp device_show_op do
+    %Operation{
+      operationId: "getDevice",
+      tags: ["devices"],
+      summary: "Get one of the caller's devices",
+      description:
+        "Requires the bearer token and `X-Device-Id`. Returns an active device owned by the " <>
+          "caller. A foreign, missing, revoked or malformed id returns the same `404 not_found`.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        device_id_path_param()
+      ],
+      responses: %{
+        200 => json_response("The device.", schema_ref("DeviceResponse")),
+        401 => response_ref("Unauthorized"),
+        404 => response_ref("NotFound")
+      }
+    }
+  end
+
+  defp device_update_op do
+    %Operation{
+      operationId: "updateDevice",
+      tags: ["devices"],
+      summary: "Replace a device's editable metadata",
+      description:
+        "Full replacement of `app_version`, `os_version` and `model`; all three are required. " <>
+          "Any other field, including `id`, `platform`, `push_token`, `capabilities`, " <>
+          "`last_seen_at` and `user_id`, is rejected with `422 validation_failed` and nothing " <>
+          "changes. A foreign, missing, revoked or malformed id returns `404 not_found`.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        device_id_path_param()
+      ],
+      requestBody: %RequestBody{
+        required: true,
+        content: %{
+          "application/json" => %MediaType{schema: schema_ref("DeviceUpdateRequest")}
+        }
+      },
+      responses: %{
+        200 => json_response("The updated device.", schema_ref("DeviceResponse")),
+        401 => response_ref("Unauthorized"),
+        404 => response_ref("NotFound"),
+        422 =>
+          json_response(
+            "Validation failed: a required field is missing or invalid, or a field is not allowed.",
+            schema_ref("ErrorEnvelope")
+          )
+      }
+    }
+  end
+
+  defp device_delete_op do
+    %Operation{
+      operationId: "revokeDevice",
+      tags: ["devices"],
+      summary: "Revoke a device",
+      description:
+        "Soft-revokes the device (it is not physically deleted), revokes its session tokens and " <>
+          "clears the reminder designation if it points at this device, all in one transaction. " <>
+          "Revoking the caller's own current device is allowed; that token then fails " <>
+          "authentication. A foreign, missing or already revoked id returns `404 not_found`.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        device_id_path_param()
+      ],
+      responses: %{
+        204 => %Response{description: "Device revoked. No response body."},
+        401 => response_ref("Unauthorized"),
+        404 => response_ref("NotFound")
+      }
+    }
+  end
+
+  defp device_id_path_param do
+    %Parameter{
+      name: "id",
+      in: :path,
+      required: true,
+      description:
+        "Device id (UUID). A malformed id is treated like a missing one and returns `404`.",
+      schema: %Schema{type: :string}
+    }
+  end
+
   # -- Components ----------------------------------------------------------------------
 
   defp components do
@@ -302,7 +445,8 @@ defmodule PingitServerWeb.ApiSpec do
           required: true,
           description:
             "Id of the device the session was created for (the `device.id` sent at login). " <>
-              "Case-insensitive. Required on `GET /api/v1/me` and `PATCH /api/v1/me` only.",
+              "Case-insensitive. Required on `GET` and `PATCH /api/v1/me`, `PUT /api/v1/me/reminder-device` " <>
+              "and every `/api/v1/devices` route.",
           schema: %Schema{type: :string, format: :uuid}
         }
       },
@@ -315,6 +459,12 @@ defmodule PingitServerWeb.ApiSpec do
         "BadRequest" =>
           json_response(
             "Malformed request, for example a malformed JSON body.",
+            schema_ref("ErrorEnvelope")
+          ),
+        "NotFound" =>
+          json_response(
+            "The resource was not found. The same body is returned for a foreign, missing, " <>
+              "revoked or malformed id, so existence is not revealed.",
             schema_ref("ErrorEnvelope")
           ),
         "RateLimited" => %Response{
@@ -341,6 +491,63 @@ defmodule PingitServerWeb.ApiSpec do
 
   defp schemas do
     %{
+      "Device" => %Schema{
+        title: "Device",
+        type: :object,
+        required: [:id, :platform, :app_version, :os_version, :model, :last_seen_at],
+        description:
+          "A device the caller owns. Never includes `user_id`, `push_token`, `capabilities` " <>
+            "or revocation data.",
+        properties: %{
+          id: %Schema{type: :string, format: :uuid},
+          platform: %Schema{type: :string, enum: ["ios", "android"]},
+          app_version: %Schema{type: :string},
+          os_version: %Schema{type: :string},
+          model: %Schema{type: :string},
+          last_seen_at: %Schema{type: :string, format: :"date-time", nullable: true}
+        }
+      },
+      "DeviceResponse" => %Schema{
+        title: "DeviceResponse",
+        type: :object,
+        required: [:device],
+        properties: %{device: schema_ref("Device")}
+      },
+      "DevicesResponse" => %Schema{
+        title: "DevicesResponse",
+        type: :object,
+        required: [:devices],
+        properties: %{devices: %Schema{type: :array, items: schema_ref("Device")}}
+      },
+      "ReminderDeviceRequest" => %Schema{
+        title: "ReminderDeviceRequest",
+        type: :object,
+        required: [:device_id],
+        additionalProperties: false,
+        description: "The body accepts only `device_id`. Any other key is rejected with 422.",
+        properties: %{
+          device_id: %Schema{
+            type: :string,
+            format: :uuid,
+            description: "An active device owned by the caller."
+          }
+        },
+        example: %{device_id: "00000000-0000-4000-8000-000000000000"}
+      },
+      "DeviceUpdateRequest" => %Schema{
+        title: "DeviceUpdateRequest",
+        type: :object,
+        required: [:app_version, :os_version, :model],
+        additionalProperties: false,
+        description:
+          "Full replacement of the three editable fields. Any other key is rejected with 422.",
+        properties: %{
+          app_version: %Schema{type: :string},
+          os_version: %Schema{type: :string},
+          model: %Schema{type: :string}
+        },
+        example: %{app_version: "1.0.1", os_version: "17.1", model: "iPhone"}
+      },
       "ErrorEnvelope" => %Schema{
         title: "ErrorEnvelope",
         type: :object,
