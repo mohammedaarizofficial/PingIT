@@ -135,21 +135,24 @@ defmodule PingitServer.Devices do
   def update_metadata(%User{id: user_id}, id, params) when is_map(params) do
     case Ecto.UUID.cast(id) do
       {:ok, device_id} ->
-        Repo.transaction(fn ->
-          case lock_device(device_id, user_id) do
-            nil ->
-              Repo.rollback(:not_found)
-
-            device ->
-              case device |> metadata_changeset(params) |> Repo.update() do
-                {:ok, updated} -> updated
-                {:error, changeset} -> Repo.rollback(changeset)
-              end
-          end
-        end)
+        Repo.transaction(fn -> update_locked(user_id, device_id, params) end)
 
       :error ->
         {:error, :not_found}
+    end
+  end
+
+  # Runs inside the transaction opened by update_metadata/3: lock the device row, then update it.
+  defp update_locked(user_id, device_id, params) do
+    case lock_device(device_id, user_id) do
+      nil ->
+        Repo.rollback(:not_found)
+
+      device ->
+        device
+        |> metadata_changeset(params)
+        |> Repo.update()
+        |> unwrap_or_rollback()
     end
   end
 
@@ -254,26 +257,19 @@ defmodule PingitServer.Devices do
     end
   end
 
+  # Lock order: user row, then device row, then the update. Either lock finding no row rolls back.
   defp designate_locked(user_id, device_id) do
-    case lock_user(user_id) do
-      nil ->
-        Repo.rollback(:not_found)
+    user = lock_user(user_id) || Repo.rollback(:not_found)
+    _device = lock_device(device_id, user_id) || Repo.rollback(:not_found)
 
-      user ->
-        case lock_device(device_id, user_id) do
-          nil ->
-            Repo.rollback(:not_found)
-
-          _device ->
-            case user
-                 |> User.server_changeset(%{reminder_device_id: device_id})
-                 |> Repo.update() do
-              {:ok, updated} -> updated
-              {:error, changeset} -> Repo.rollback(changeset)
-            end
-        end
-    end
+    user
+    |> User.server_changeset(%{reminder_device_id: device_id})
+    |> Repo.update()
+    |> unwrap_or_rollback()
   end
+
+  defp unwrap_or_rollback({:ok, value}), do: value
+  defp unwrap_or_rollback({:error, changeset}), do: Repo.rollback(changeset)
 
   defp parse_device_id(params) when is_map(params) do
     unknown = params |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(["device_id"])
