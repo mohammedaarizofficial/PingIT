@@ -5,7 +5,7 @@ defmodule PingitServerWeb.AuthControllerTest do
   import PingitServerWeb.AuthHelpers
 
   alias PingitServer.Accounts
-  alias PingitServer.Accounts.{User, UserToken}
+  alias PingitServer.Accounts.{Token, User, UserToken}
   alias PingitServer.Devices.Device
   alias PingitServer.Repo
 
@@ -244,15 +244,41 @@ defmodule PingitServerWeb.AuthControllerTest do
       assert %{"error" => %{"code" => "validation_failed", "details" => %{}}} =
                json_response(conn, 422)
 
-      assert Repo.get!(Device, other.device.id).user_id == other.user.id
+      # The identity still exists. Ownership is not stored on the identity (M7b removed devices.user_id).
+      assert %Device{} = Repo.get!(Device, other.device.id)
+
+      # The active ownership is the one in device_ownerships, and it still belongs to `other`.
+      assert [%{user_id: owner_id, device_id: owned_device_id, released_at: nil}] =
+               Repo.all(
+                 from(o in PingitServer.Devices.DeviceOwnership,
+                   where: o.device_id == ^other.device.id and is_nil(o.released_at)
+                 )
+               )
+
+      assert owner_id == other.user.id
+      assert owned_device_id == other.device.id
+
       assert Accounts.verify_session(other.token) |> elem(0) == :ok
     end
 
     test "revoked device returns generic 422 and stays revoked", %{conn: conn, user: user} do
       %{device: device} = session_for(user)
 
+      # A valid revoked tombstone: every scrubbed field is cleared with revoked_at, as
+      # devices_tombstone_scrub_check requires. Setting revoked_at alone would be rejected.
       Repo.update_all(from(d in Device, where: d.id == ^device.id),
-        set: [revoked_at: DateTime.utc_now()]
+        set: [
+          revoked_at: DateTime.utc_now(),
+          app_version: nil,
+          os_version: nil,
+          model: nil,
+          push_token: nil,
+          last_seen_at: nil,
+          last_planner_run_at: nil,
+          capabilities: %{},
+          planned_region_count: 0,
+          updated_at: nil
+        ]
       )
 
       body = login_body(%{"device" => %{device_params() | "id" => device.id}})
@@ -317,12 +343,43 @@ defmodule PingitServerWeb.AuthControllerTest do
       assert response(conn, 204)
     end
 
-    test "a repeated call returns 401", %{conn: conn} do
-      %{token: token} = create_session()
+    test "a repeated call returns 204 and changes nothing (idempotent retry)", %{conn: conn} do
+      %{token: token, device: device} = create_session()
       assert conn |> bearer(token) |> delete(~p"/api/v1/auth/session") |> response(204)
 
       again = build_conn() |> bearer(token) |> delete(~p"/api/v1/auth/session")
-      assert json_response(again, 401) == @generic_401
+      assert response(again, 204) == ""
+      assert Repo.get!(Device, device.id).revoked_at == nil
+    end
+
+    test "an expired token with an orphaned active ownership returns 204 and releases it", %{
+      conn: conn
+    } do
+      %{token: token, device: device} = create_session()
+      {:ok, raw} = Token.decode(token)
+      past = DateTime.utc_now() |> DateTime.add(-3600, :second) |> DateTime.truncate(:microsecond)
+
+      Repo.update_all(from(t in UserToken, where: t.token_hash == ^Token.hash(raw)),
+        set: [expires_at: past]
+      )
+
+      assert conn |> bearer(token) |> delete(~p"/api/v1/auth/session") |> response(204)
+      assert Repo.get!(Device, device.id)
+
+      assert [%{released_at: %DateTime{}}] =
+               Repo.all(
+                 from o in PingitServer.Devices.DeviceOwnership, where: o.device_id == ^device.id
+               )
+    end
+
+    test "a superseded token returns 401 and the newer session stays valid", %{conn: conn} do
+      old = create_session()
+      newer = session_for(old.user, %{"id" => old.device.id})
+
+      assert json_response(conn |> bearer(old.token) |> delete(~p"/api/v1/auth/session"), 401) ==
+               @generic_401
+
+      assert {:ok, _} = Accounts.verify_session(newer.token)
     end
 
     test "missing and invalid tokens return 401", %{conn: conn} do

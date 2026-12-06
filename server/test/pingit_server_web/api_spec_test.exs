@@ -18,7 +18,12 @@ defmodule PingitServerWeb.ApiSpecTest do
     "/api/v1/devices",
     "/api/v1/devices/{id}",
     "/api/v1/me",
-    "/api/v1/me/reminder-device"
+    "/api/v1/me/reminder-device",
+    "/api/v1/reminders",
+    "/api/v1/reminders/interpret",
+    "/api/v1/reminders/{id}",
+    "/api/v1/reminders/{id}/complete",
+    "/api/v1/reminders/{id}/snooze"
   ]
 
   @stale "shared/openapi/openapi.json is out of date. Regenerate it with: mix openapi.export"
@@ -114,14 +119,14 @@ defmodule PingitServerWeb.ApiSpecTest do
       end
     end
 
-    test "ErrorEnvelope enumerates all seven error codes", %{json: json} do
+    test "ErrorEnvelope enumerates all eight error codes", %{json: json} do
       code =
         json["components"]["schemas"]["ErrorEnvelope"]["properties"]["error"]["properties"][
           "code"
         ]
 
       expected =
-        ~w(unauthorized not_found validation_failed rate_limited service_unavailable bad_request internal_error)
+        ~w(unauthorized not_found validation_failed conflict rate_limited service_unavailable bad_request internal_error)
 
       assert Enum.sort(code["enum"]) == Enum.sort(expected)
       assert Enum.sort(ApiSpec.error_codes()) == Enum.sort(expected)

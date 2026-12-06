@@ -19,6 +19,8 @@ defmodule PingitServerWeb.ErrorJSON do
     "validation_failed" => "The request could not be processed.",
     "rate_limited" => "Too many requests. Try again later.",
     "service_unavailable" => "The service is temporarily unavailable.",
+    "conflict" =>
+      "The resource has changed or cannot be changed in its current state. Refresh and retry.",
     "internal_error" => "An internal error occurred."
   }
 
@@ -34,6 +36,7 @@ defmodule PingitServerWeb.ErrorJSON do
     case Integer.parse(template) do
       {401, _} -> "unauthorized"
       {404, _} -> "not_found"
+      {409, _} -> "conflict"
       {422, _} -> "validation_failed"
       {429, _} -> "rate_limited"
       {503, _} -> "service_unavailable"

@@ -54,14 +54,14 @@ erDiagram
 | timezone | text not null | IANA |
 | locale | text not null default 'en' | localisation-ready |
 | settings | jsonb not null default '{}' | quiet hours, cooldown default |
-| reminder_device_id | uuid null | the one designated reminder device. Intended composite FK `(id, reminder_device_id)` → `devices(user_id, id)` with `ON DELETE SET NULL (reminder_device_id)`: approved in principle 2026-11-29; migration in M1-F S6, not yet created. The current single-column FK (migration `20261128100005`) is replaced by that migration. |
+| reminder_ownership_id | uuid null | the one designated reminder device, stored only as its active ownership in `device_ownerships`. The reminder device is derived as `device_ownerships.device_id` (M7b removed the stored `reminder_device_id`). FK `(id, reminder_ownership_id)` â `device_ownerships(user_id, id)` (`users_reminder_ownership_fkey`, `NO ACTION`) guarantees the designation belongs to the same user. Cleared when that ownership is released or revoked. |
 
 ### user_tokens
 | column | type | notes |
 |---|---|---|
 | id | uuid PK | |
 | user_id | uuid FK | |
-| device_id | uuid null | Intended composite FK `(user_id, device_id)` → `devices(user_id, id)` with `ON DELETE CASCADE`: approved in principle 2026-11-29; migration in M1-F S6, not yet created. `SET NULL` is not used because `user_id` is not null. |
+| device_id | uuid null | No foreign key since M6. The session binding is `ownership_id`, whose composite FK `(ownership_id, user_id, device_id)` also checks this value (`user_tokens_ownership_fkey`). |
 | context | text | `session` / `reset_password` / `confirm` |
 | token_hash | bytea unique | SHA-256 of a random 32-byte token |
 | sent_to | text null | email for reset/confirm |
@@ -74,7 +74,6 @@ Token rules (approved 2026-11-27): 32 cryptographically random bytes per token; 
 | column | type | notes |
 |---|---|---|
 | id | uuid PK | generated on first launch |
-| user_id | uuid FK | |
 | platform | text | `ios` / `android` |
 | app_version, os_version, model | text | |
 | push_token | text null unique | stretch |
@@ -85,17 +84,59 @@ Token rules (approved 2026-11-27): 32 cryptographically random bytes per token; 
 
 ### M1-F ownership constraints (approved 2026-11-29; implemented in M1-F S6, accepted by the owner)
 
+> **Superseded.** The composite keys below were removed by M6 (`20261206100002`). The legacy columns they referenced were removed by M7b (`20261206100006`, implemented, not applied). The text is kept as history.
+
 The three S6 migrations exist: `20261130100001_add_device_owner_indexes_concurrently`, `20261130100002_add_device_owner_composite_constraints_not_valid` and `20261130100003_validate_device_owner_composite_constraints`. They have been applied and verified on the local test database `pingit_test` through the test alias. They have **not** been executed against production or any other non-test database; per-target existing-data validation and separate authorization remain required for each such target. The owner has confirmed that production uses PostgreSQL 15 or later, which the column-list `ON DELETE SET NULL` requires.
 
 - **Unique index** `devices(user_id, id)`: target for the composite foreign keys below. `id` remains the primary key.
-- **users → devices:** composite FK `(id, reminder_device_id)` referencing `devices(user_id, id)` with `ON DELETE SET NULL (reminder_device_id)`. Replaces the single-column FK from migration `20261128100005`. The `SET NULL` column list requires PostgreSQL 15 or later; the project uses PostgreSQL 18. Optional index on `users(reminder_device_id)` (B2 finding L3).
-- **user_tokens → devices:** composite FK `(user_id, device_id)` referencing `devices(user_id, id)` with `ON DELETE CASCADE`. Replaces the single-column FK from migration `20261128100004`. `SET NULL` on `device_id` is not used because `user_id` is not null.
+- **users → devices:** composite FK `(id, reminder_device_id)` referencing `devices(user_id, id)` with `ON DELETE SET NULL (reminder_device_id)`. Replaces the single-column FK from migration `20261128100005`. The `SET NULL` column list requires PostgreSQL 15 or later; the project uses PostgreSQL 18. Optional index on `users(reminder_device_id)` (B2 finding L3). **Dropped by M6 (migration `20261206100002`).**
+- **user_tokens → devices:** composite FK `(user_id, device_id)` referencing `devices(user_id, id)` with `ON DELETE CASCADE`. Replaces the single-column FK from migration `20261128100004`. `SET NULL` on `device_id` is not used because `user_id` is not null. **Dropped by M6 (migration `20261206100002`).**
 - **Revoked devices:** a composite FK cannot enforce `revoked_at IS NULL`. The reminder-device and token paths must check it in the application or in the same atomic statement.
 - **Existing-data validation (before S6 runs):** each query must return zero rows.
   - `SELECT u.id FROM users u JOIN devices d ON d.id = u.reminder_device_id WHERE d.user_id <> u.id;`
   - `SELECT t.id FROM user_tokens t JOIN devices d ON d.id = t.device_id WHERE d.user_id <> t.user_id;`
 - **Rollback:** automatic rollback is deliberately unsupported. The `down/0` functions of migrations `20261130100002` and `20261130100003` raise, so they never remove the composite constraints or restore the single-column keys. No rollback procedure has been tested. Any reversal requires a separately reviewed and explicitly authorized manual migration or recovery plan. Restoring single-column keys would remove the ownership guarantee.
 - **Oban table:** the `oban_jobs` table is created by `Oban.Migration` in S1. It is not part of this schema.
+
+### Device identity and account ownership (current model after M7b)
+
+A device is a permanent identity with no owner column. Account ownership is a separate record in `device_ownerships`, which is the only authoritative ownership relationship. This section describes the state after migrations `20261205100001` to `20261206100006`. Migrations `20261206100002` (M6) to `20261206100005` (M7a-2) are applied on the scratch database `pingit_ownership_mvp_test`. Migration `20261206100006` (M7b) is implemented in code and in its migration file, and it is **not applied** to any database.
+
+- **`devices`:** identity (`id`, `platform`), installation metadata (`app_version`, `os_version`, `model`, `push_token`, `capabilities`, `last_seen_at`, `last_planner_run_at`, `planned_region_count`), `revoked_at`, and `inserted_at` / `updated_at`. There is no owner column. `devices.user_id` was removed by M7b. A revoked device can never be claimed again, by any account.
+- **`device_ownerships`:** who holds a device and when. `released_at` and `release_reason` (`logout` or `revoked`) end an ownership. At most one row per device is active: partial unique index `device_ownerships_one_active_owner` on `device_id WHERE released_at IS NULL`. `device_id` is `ON DELETE RESTRICT`, so a device with ownership history cannot be deleted directly. Deleting a user cascades to its ownership rows.
+- **`user_tokens.ownership_id`:** every session token references the ownership it was issued under: FK `(ownership_id, user_id, device_id)` to `device_ownerships(id, user_id, device_id)`, `ON DELETE CASCADE` (`user_tokens_ownership_fkey`). Check `user_tokens_session_ownership_check`: a session token must have both `device_id` and `ownership_id`. A session whose ownership is released is not authorised, even if its token row is not revoked.
+- **Reminder designation (M7b, implemented, not applied):** the only stored designation is `users.reminder_ownership_id`. The reminder device is derived from it: `device_ownerships.device_id`. The public API's `reminder_device_id` is that derived value, so the external contract is unchanged. The same-user guarantee is `users_reminder_ownership_fkey` `(id, reminder_ownership_id)` → `device_ownerships(user_id, id)` with `NO ACTION`, which the M6 migration (`20261206100002`) set up. No second, independently stored device designation exists. Releasing or revoking the ownership clears the designation in the same transaction.
+- **Tombstone protection:** `devices_tombstone_scrub_check` requires every scrubbed field to be NULL or empty for a revoked device. M7a-2 (`20261206100005`) introduced it with `user_id` in its condition. M7b drops and recreates it without `user_id`, NOT VALID then VALIDATE, in the same transaction, keeping every other condition. `devices_live_metadata_check` (M7a-1b) requires `app_version`, `os_version`, `model` and `updated_at` for a live device.
+- **Cross-account reuse:** a released device can be claimed by a second account. A claim is refused only while another account holds an active ownership, or when the device is revoked. The first account's sessions were revoked on logout and stay invalid.
+
+**Migration history and status**
+
+- **M6 (`20261206100002`), applied on the scratch database:** drops the composite keys `users_reminder_device_owner_fkey` and `user_tokens_device_owner_fkey`, and replaces `users_reminder_ownership_fkey` with the `NO ACTION` version. Preconditions refuse inconsistent data without repairing it.
+- **M7a-1 (`20261206100003`), applied:** `devices.user_id`, `app_version`, `os_version`, `model` and `updated_at` become nullable. Revoked devices are scrubbed. `devices_live_metadata_check` is added.
+- **M7a-1b (`20261206100004`), applied:** relaxes `devices_live_metadata_check` so a live device no longer needs `user_id`. R2 claims leave `devices.user_id` NULL. R1 rows that still write it remain valid.
+- **M7a-2 (`20261206100005`), applied:** re-scrubs every revoked device and adds `devices_tombstone_scrub_check`.
+- **M7b (`20261206100006`), implemented, not applied:** in one transaction under an ACCESS EXCLUSIVE lock on `devices`, `users`, `user_tokens` and `device_ownerships`:
+  1. refuses, without repairing, if a reminder designation references a released ownership, if its device differs from the ownership's device, or if only one of its two columns is set;
+  2. drops and recreates `devices_tombstone_scrub_check` without `user_id`, NOT VALID then VALIDATE;
+  3. drops `devices_user_id_fkey`, drops `devices_user_id_index`, and drops `devices.user_id`;
+  4. drops `users_reminder_pairing_fkey`, drops `users_reminder_pairing_check`, drops `users_reminder_device_id_index`, and drops `users.reminder_device_id`.
+  No `CASCADE` is used. A dependency not handled above makes the drop fail and roll back the whole migration. No trigger is added. Its `down/0` refuses. The legacy `devices.user_id` values were non-authoritative and are discarded, not archived. Recovery from M7b is a separately reviewed restore from a backup taken before the migration (`docs/DATABASE_BACKUP_RESTORE.md`).
+- **Deployment gate for M6 and later:** every R1 instance must be stopped before M7a-2 and M7b are applied. R1 still writes `devices.user_id` and `users.reminder_device_id`, and after M7b it would fail. A mixed-version rollout is not safe for either migration.
+
+**Account deletion: not enabled.** There is no account-deletion endpoint, and the cleanup service is not implemented. Deleting a user row directly removes its ownership rows, session tokens and designation. It does not remove device identities. Account deletion must stay disabled until the cleanup service below exists.
+
+**Account-deletion policy (approved; orphan cleanup rules decided 2026-12-06):**
+
+- Deleting a user removes that user's personal ownership history: every `device_ownerships` row owned by the user, active or released, and the session tokens bound to those ownerships.
+- A device that another account still holds an active ownership of is preserved. Its identity and that other account's ownership are unaffected.
+- A non-revoked device identity that becomes orphaned (no active ownership by any account) is deleted, together with all of its ownership history, including released rows that belong to other accounts. The cleanup deletes these ownership rows first, in the same transaction, so `device_ownerships.device_id ON DELETE RESTRICT` is preserved and is not bypassed.
+- A revoked device is retained as a tombstone after account deletion. Only the deleting account's ownership rows are removed. Other accounts' ownership history on that tombstone is retained. Tombstones are kept indefinitely. A tombstone keeps only: device ID, platform, `revoked_at` and `inserted_at`. Its account-specific metadata is cleared. The permanent revocation block means the same device ID can never be claimed again.
+- An unexpected reminder designation on an orphaned device must fail the cleanup safely. It must never clear another account's designation.
+- The cleanup is all-or-nothing per device. A partial cleanup is not allowed, and account deletion stays disabled until the whole service is implemented and tested.
+
+**Historical note.** Before M6, `devices.user_id ON DELETE CASCADE` deleted a device when its first claimer was deleted. That blocked deletion while another account held the device, and it lost revocation blocks. M6 and M7b remove that relationship, so this cascade no longer exists.
+
+**Test database safety:** database-backed tests require an explicit `POSTGRES_TEST_DB` ending in `_test`. It is never defaulted, so an unset value fails at config load, before any migration or truncation. `pingit_test` is refused even when named explicitly. The concurrency suite truncates tables; its allowlist (`PingitServer.TestDatabase`) accepts only `pingit_concurrency_test` or the configured `*_test` name, never `pingit_test`. The `test` alias migrates only the database it is given. CI uses the dedicated names `pingit_ci_test` (backend) and `pingit_concurrency_test` (concurrency), and local verification uses a scratch database such as `pingit_ownership_mvp_test`.
 
 ### Reset-token rules (M1-F, approved 2026-11-29)
 
@@ -240,6 +281,15 @@ Lifecycle constraint (required): `in_progress` rows have a lease token and lease
 
 ### place_categories (seeded allowlist)
 `id` text PK (`groceries`, `convenience`, `pharmacy`, `atm`, `post_office`, `hardware`, `pet_store`, `fuel`, `laundry`), `name`, `active`.
+
+**Implemented vs planned categories (do not mix them).**
+
+| Vocabulary | Status | Where it lives | Used by |
+|---|---|---|---|
+| MVP place categories: `grocery_store`, `pharmacy`, `hardware_store`, `bank`, `post_office`, `fuel_station`, `restaurant`, `cafe`, `electronics_store`, `pet_store` (10) | **Implemented, canonical now** | `Reminder.place_categories/0`, stored in `reminders.place_categories` (text array, validated in the application and the `reminders` check constraints) | Reminder CRUD, OpenAPI, AI interpretation contract and prompt |
+| Module 7 place categories: `groceries`, `convenience`, `pharmacy`, `atm`, `post_office`, `hardware`, `pet_store`, `fuel`, `laundry` | **Planned, not implemented** | This table (`place_categories`), not created or seeded | Nothing yet |
+
+The two sets use different identifiers (`grocery_store` vs `groceries`, `fuel_station` vs `fuel`, `bank` vs `atm`, `hardware_store` vs `hardware`), and `laundry`, `convenience` and `restaurant`/`cafe` do not map one-to-one. Module 7 must define a mapping and migrate existing reminder values before it seeds this table. Until then, do not seed it and do not let the AI or the API emit its identifiers.
 
 ### place_category_provider_types
 PK (`place_category_id`, `provider`, `provider_type`). Providers: `fixture`, `google`.

@@ -23,6 +23,16 @@
         },
         "description": "Malformed request, for example a malformed JSON body."
       },
+      "Conflict": {
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ErrorEnvelope"
+            }
+          }
+        },
+        "description": "The reminder has changed (stale `lock_version`) or cannot be changed in its current state. Refresh the reminder and retry."
+      },
       "NotFound": {
         "content": {
           "application/json": {
@@ -225,6 +235,7 @@
                   "unauthorized",
                   "not_found",
                   "validation_failed",
+                  "conflict",
                   "rate_limited",
                   "service_unavailable",
                   "bad_request",
@@ -308,6 +319,107 @@
           "service"
         ],
         "title": "Health",
+        "type": "object"
+      },
+      "InterpretRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "text": {
+            "maxLength": 500,
+            "minLength": 1,
+            "type": "string"
+          },
+          "timezone": {
+            "description": "IANA time zone, e.g. Europe/Berlin. Defaults to the user's profile time zone.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ],
+        "title": "InterpretRequest",
+        "type": "object"
+      },
+      "Interpretation": {
+        "description": "Validated by the backend, not trusted from the model. `ready`: create-ready fields are set. `needs_clarification`: `clarification_question` is set and other fields are null unless determined.",
+        "properties": {
+          "clarification_question": {
+            "maxLength": 200,
+            "nullable": true,
+            "type": "string"
+          },
+          "place_categories": {
+            "items": {
+              "enum": [
+                "grocery_store",
+                "pharmacy",
+                "hardware_store",
+                "bank",
+                "post_office",
+                "fuel_station",
+                "restaurant",
+                "cafe",
+                "electronics_store",
+                "pet_store"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "radius_m": {
+            "maximum": 5000,
+            "minimum": 50,
+            "nullable": true,
+            "type": "integer"
+          },
+          "scheduled_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "ready",
+              "needs_clarification"
+            ],
+            "type": "string"
+          },
+          "task": {
+            "maxLength": 100,
+            "nullable": true,
+            "type": "string"
+          },
+          "trigger_type": {
+            "enum": [
+              "time",
+              "location"
+            ],
+            "nullable": true,
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "task",
+          "trigger_type",
+          "scheduled_at",
+          "place_categories",
+          "radius_m",
+          "clarification_question"
+        ],
+        "title": "Interpretation",
+        "type": "object"
+      },
+      "InterpretationResponse": {
+        "properties": {
+          "interpretation": {
+            "$ref": "#/components/schemas/Interpretation"
+          }
+        },
+        "required": [
+          "interpretation"
+        ],
+        "title": "InterpretationResponse",
         "type": "object"
       },
       "LoginRequest": {
@@ -441,6 +553,156 @@
         "title": "RegisterRequest",
         "type": "object"
       },
+      "Reminder": {
+        "properties": {
+          "completed_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "inserted_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "lock_version": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "notes": {
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string"
+          },
+          "place_categories": {
+            "items": {
+              "enum": [
+                "grocery_store",
+                "pharmacy",
+                "hardware_store",
+                "bank",
+                "post_office",
+                "fuel_station",
+                "restaurant",
+                "cafe",
+                "electronics_store",
+                "pet_store"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "radius_m": {
+            "maximum": 5000,
+            "minimum": 50,
+            "type": "integer"
+          },
+          "scheduled_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "snooze_until": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "completed",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "task": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "trigger_type": {
+            "enum": [
+              "time",
+              "location"
+            ],
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "task",
+          "trigger_type",
+          "place_categories",
+          "radius_m",
+          "status",
+          "lock_version",
+          "inserted_at",
+          "updated_at"
+        ],
+        "title": "Reminder",
+        "type": "object"
+      },
+      "ReminderCreateRequest": {
+        "additionalProperties": false,
+        "description": "Time reminders need `scheduled_at` (future) and no `place_categories`. Location reminders need `place_categories` and no `scheduled_at`. Other keys are rejected.",
+        "properties": {
+          "notes": {
+            "maxLength": 500,
+            "type": "string"
+          },
+          "place_categories": {
+            "items": {
+              "enum": [
+                "grocery_store",
+                "pharmacy",
+                "hardware_store",
+                "bank",
+                "post_office",
+                "fuel_station",
+                "restaurant",
+                "cafe",
+                "electronics_store",
+                "pet_store"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "radius_m": {
+            "default": 200,
+            "maximum": 5000,
+            "minimum": 50,
+            "type": "integer"
+          },
+          "scheduled_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "task": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "trigger_type": {
+            "enum": [
+              "time",
+              "location"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "task",
+          "trigger_type"
+        ],
+        "title": "ReminderCreateRequest",
+        "type": "object"
+      },
       "ReminderDeviceRequest": {
         "additionalProperties": false,
         "description": "The body accepts only `device_id`. Any other key is rejected with 422.",
@@ -458,6 +720,118 @@
           "device_id"
         ],
         "title": "ReminderDeviceRequest",
+        "type": "object"
+      },
+      "ReminderResponse": {
+        "properties": {
+          "reminder": {
+            "$ref": "#/components/schemas/Reminder"
+          }
+        },
+        "required": [
+          "reminder"
+        ],
+        "title": "ReminderResponse",
+        "type": "object"
+      },
+      "ReminderSnoozeRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "lock_version": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "snooze_until": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "snooze_until",
+          "lock_version"
+        ],
+        "title": "ReminderSnoozeRequest",
+        "type": "object"
+      },
+      "ReminderUpdateRequest": {
+        "additionalProperties": false,
+        "description": "`lock_version` is required and must equal the stored value. Any field above may be changed; `status` may be `active` or `cancelled`.",
+        "properties": {
+          "lock_version": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "notes": {
+            "maxLength": 500,
+            "nullable": true,
+            "type": "string"
+          },
+          "place_categories": {
+            "items": {
+              "enum": [
+                "grocery_store",
+                "pharmacy",
+                "hardware_store",
+                "bank",
+                "post_office",
+                "fuel_station",
+                "restaurant",
+                "cafe",
+                "electronics_store",
+                "pet_store"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "radius_m": {
+            "maximum": 5000,
+            "minimum": 50,
+            "type": "integer"
+          },
+          "scheduled_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "cancelled"
+            ],
+            "type": "string"
+          },
+          "task": {
+            "maxLength": 100,
+            "type": "string"
+          },
+          "trigger_type": {
+            "enum": [
+              "time",
+              "location"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "lock_version"
+        ],
+        "title": "ReminderUpdateRequest",
+        "type": "object"
+      },
+      "RemindersResponse": {
+        "properties": {
+          "reminders": {
+            "items": {
+              "$ref": "#/components/schemas/Reminder"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "reminders"
+        ],
+        "title": "RemindersResponse",
         "type": "object"
       },
       "ResetPasswordRequest": {
@@ -803,15 +1177,18 @@
       "delete": {
         "callbacks": {},
         "deprecated": false,
-        "description": "Revokes only the presented bearer token. `X-Device-Id` is not required. A repeated call with the same token returns 401.",
+        "description": "Ends only the session of the presented bearer token. `X-Device-Id` is not required and is never authorization. The token is resolved by its hash, including expired and revoked rows. Returns 204 when the session is ended, when its ownership was already released (so a retry succeeds), or when an expired or revoked session's active ownership is released because no live session still holds it. Returns the generic 401 for an unknown or malformed token, and for a superseded token whose active ownership a live session still references; nothing changes in those cases. Returns 429 when the per-IP limit is exceeded. Responses never reveal whether a token exists or is expired, revoked or superseded.",
         "operationId": "logout",
         "parameters": [],
         "responses": {
           "204": {
-            "description": "Session revoked. No response body."
+            "description": "Session ended, or already ended. No response body."
           },
           "401": {
             "$ref": "#/components/responses/Unauthorized"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
           }
         },
         "security": [
@@ -819,7 +1196,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Revoke the current session",
+        "summary": "End the presented session (recoverable logout)",
         "tags": [
           "auth"
         ]
@@ -1167,6 +1544,489 @@
         "summary": "Designate the reminder device",
         "tags": [
           "user"
+        ]
+      }
+    },
+    "/api/v1/reminders": {
+      "get": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Requires the bearer token and `X-Device-Id`. Returns the caller's reminders, newest first. Deleted reminders are excluded. `status` is optional.",
+        "operationId": "listReminders",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "enum": [
+                "active",
+                "completed",
+                "cancelled"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RemindersResponse"
+                }
+              }
+            },
+            "description": "The caller's reminders."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`status` is not a supported value."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "List the caller's reminders",
+        "tags": [
+          "reminders"
+        ]
+      },
+      "post": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Creates a time reminder (`trigger_type` `time`, with `scheduled_at`) or a location reminder (`trigger_type` `location`, with `place_categories`). Only the documented fields are accepted. The owner, status and `lock_version` are set by the server.",
+        "operationId": "createReminder",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderResponse"
+                }
+              }
+            },
+            "description": "The created reminder."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create a reminder",
+        "tags": [
+          "reminders"
+        ]
+      }
+    },
+    "/api/v1/reminders/interpret": {
+      "post": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Interprets free text with the AI provider and returns a validated result. It never creates or changes a reminder. `status` `ready` describes a reminder that could be created; `needs_clarification` returns one question. Provider failures return a generic `503 service_unavailable`.",
+        "operationId": "interpretReminder",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InterpretRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InterpretationResponse"
+                }
+              }
+            },
+            "description": "The validated interpretation."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          },
+          "503": {
+            "$ref": "#/components/responses/ServiceUnavailable"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Interpret a reminder request (no persistence)",
+        "tags": [
+          "reminders"
+        ]
+      }
+    },
+    "/api/v1/reminders/{id}": {
+      "delete": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Soft delete: the reminder is hidden from every later request, and its row is kept. `lock_version` is a required query parameter that must match the stored value.",
+        "operationId": "deleteReminder",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "description": "Reminder id (UUID). A malformed id is treated like a missing one.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lock_version",
+            "required": true,
+            "schema": {
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Reminder deleted. No response body."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`lock_version` is missing or invalid."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Delete a reminder",
+        "tags": [
+          "reminders"
+        ]
+      },
+      "get": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Requires the bearer token and `X-Device-Id`. A foreign, missing or deleted id returns the same `404 not_found`.",
+        "operationId": "getReminder",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "description": "Reminder id (UUID). A malformed id is treated like a missing one.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderResponse"
+                }
+              }
+            },
+            "description": "The reminder."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Get one reminder",
+        "tags": [
+          "reminders"
+        ]
+      },
+      "patch": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Requires `lock_version`, which must equal the stored value (`409 conflict` otherwise). A completed reminder cannot be edited. `status` may be set to `active` or `cancelled` only; use the complete endpoint to complete a reminder.",
+        "operationId": "updateReminder",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "description": "Reminder id (UUID). A malformed id is treated like a missing one.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderUpdateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderResponse"
+                }
+              }
+            },
+            "description": "The updated reminder."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Edit a reminder",
+        "tags": [
+          "reminders"
+        ]
+      }
+    },
+    "/api/v1/reminders/{id}/complete": {
+      "post": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Completes an active reminder. Completing an already completed reminder returns it unchanged. A cancelled reminder returns `409 conflict`.",
+        "operationId": "completeReminder",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "description": "Reminder id (UUID). A malformed id is treated like a missing one.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderResponse"
+                }
+              }
+            },
+            "description": "The completed reminder."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Complete a reminder",
+        "tags": [
+          "reminders"
+        ]
+      }
+    },
+    "/api/v1/reminders/{id}/snooze": {
+      "post": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Sets `snooze_until` on an active reminder. The time must be in the future, and `lock_version` must match the stored value.",
+        "operationId": "snoozeReminder",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "description": "Reminder id (UUID). A malformed id is treated like a missing one.",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReminderSnoozeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReminderResponse"
+                }
+              }
+            },
+            "description": "The snoozed reminder."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/Conflict"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Snooze a reminder",
+        "tags": [
+          "reminders"
         ]
       }
     }

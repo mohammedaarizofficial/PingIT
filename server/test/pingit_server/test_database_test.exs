@@ -4,10 +4,15 @@ defmodule PingitServer.TestDatabaseTest do
 
   import PingitServer.TestDatabase
 
-  test "the fixed test databases are allowed" do
-    assert allowed_test_database?("pingit_test", nil)
+  test "the fixed concurrency database is allowed" do
     assert allowed_test_database?("pingit_concurrency_test", nil)
-    assert allowed_test_database?("pingit_test", "pingit_dev")
+  end
+
+  test "pingit_test is never allowed for concurrency tests, even when configured" do
+    refute allowed_test_database?("pingit_test", nil)
+    refute allowed_test_database?("pingit_test", "pingit_dev")
+    refute allowed_test_database?("pingit_test", "pingit_test")
+    refute allowed_test_database?("pingit_test", "pingit_test", "")
   end
 
   test "a configured name matching the test predicate is allowed only when configured" do
@@ -36,10 +41,11 @@ defmodule PingitServer.TestDatabaseTest do
   end
 
   test "MIX_TEST_PARTITION is appended exactly" do
-    assert allowed_test_database?("pingit_test2", nil, "2")
+    assert allowed_test_database?("pingit_concurrency_test2", nil, "2")
     assert allowed_test_database?("my_test3", "my_test", "3")
     refute allowed_test_database?("pingit_test", nil, "2")
-    refute allowed_test_database?("pingit_test2", nil, "")
+    refute allowed_test_database?("pingit_test2", nil, "2")
+    refute allowed_test_database?("pingit_concurrency_test2", nil, "")
     refute allowed_test_database?("pingit_dev2", "pingit_dev", "2")
     refute allowed_test_database?("pingit_test_dev", nil, "_dev")
   end

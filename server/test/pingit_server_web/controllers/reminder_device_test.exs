@@ -5,15 +5,13 @@ defmodule PingitServerWeb.ReminderDeviceTest do
 
   import PingitServerWeb.AuthHelpers
 
-  alias PingitServer.Accounts.User
   alias PingitServer.Devices
-  alias PingitServer.Repo
 
   defp authed(conn, %{token: token, device: device}) do
     conn |> bearer(token) |> put_req_header("x-device-id", device.id)
   end
 
-  defp designation(user_id), do: Repo.get!(User, user_id).reminder_device_id
+  defp designation(user_id), do: reminder_device_id(user_id)
 
   test "designates the caller's active device and returns the user", %{conn: conn} do
     a = create_session()

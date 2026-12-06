@@ -7,8 +7,7 @@ defmodule PingitServerWeb.AuthController do
 
   alias PingitServer.Accounts
   alias PingitServer.Accounts.{Email, PasswordResetWorker}
-  alias PingitServer.Devices
-  alias PingitServerWeb.Plugs.RateLimit
+  alias PingitServerWeb.Plugs.{Authenticate, RateLimit}
 
   action_fallback PingitServerWeb.FallbackController
 
@@ -25,16 +24,21 @@ defmodule PingitServerWeb.AuthController do
   def login(conn, params) do
     with {:ok, email, password, device_attrs} <- login_params(params),
          {:ok, user} <- Accounts.authenticate(email, password),
-         {:ok, device} <- Devices.claim_for_user(user, device_attrs),
-         {:ok, session} <- Accounts.issue_session(user, device) do
-      render(conn, :login, session: session, user: user)
+         {:ok, session} <- Accounts.login_session(user, device_attrs) do
+      render(conn, :login, session: session, user: Accounts.with_reminder_device(user))
     end
   end
 
-  # Revokes only the presented token. The Authenticate plug has already verified it.
+  # Ends only the presented token's session (approved recoverable logout). The route is outside the
+  # Authenticate pipeline, so the bearer token is parsed here. Both `:revoked` and `:already_ended`
+  # return 204. Every other outcome returns the generic 401, which reveals nothing about the token.
   def logout(conn, _params) do
-    with {:ok, :revoked} <- Accounts.revoke_session(conn.assigns.bearer_token) do
+    with {:ok, token} <- Authenticate.bearer_token(conn),
+         {:ok, outcome} when outcome in [:revoked, :already_ended] <-
+           Accounts.revoke_session(token) do
       send_resp(conn, :no_content, "")
+    else
+      _ -> Authenticate.unauthorized(conn)
     end
   end
 

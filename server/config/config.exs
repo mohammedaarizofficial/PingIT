@@ -124,7 +124,22 @@ config :pingit_server, PingitServer.Infra.RateLimiter,
   # Password reset (M1-F S4, approved): forgot per IP and per normalized email, reset per IP.
   forgot_ip: [capacity: 5, period_s: 3600],
   forgot_email: [capacity: 3, period_s: 3600],
-  reset_ip: [capacity: 20, period_s: 900]
+  reset_ip: [capacity: 20, period_s: 900],
+  # Logout (recoverable, approved): per client IP. Counted on attempt, so a token that is unknown,
+  # expired or superseded still uses a token, and a flood of invalid tokens is bounded too.
+  logout_ip: [capacity: 30, period_s: 900],
+  # AI interpretation (paid external API): 20 requests per user per hour.
+  interpret_user: [capacity: 20, period_s: 3600]
+
+# AI interpretation (Milestone 1). The provider sits behind PingitServer.Interpretation.Provider.
+# The Gemini API key is read at runtime from GEMINI_API_KEY (config/runtime.exs); it is never
+# set here or committed. Model and timeouts are configurable without code changes.
+config :pingit_server, :interpretation_provider, PingitServer.Interpretation.Gemini
+
+config :pingit_server, :gemini,
+  model: "gemini-3.5-flash-lite",
+  base_url: "https://generativelanguage.googleapis.com/v1beta",
+  receive_timeout: 15_000
 
 # Import environment specific config. This must remain at the bottom
 # of this file so it overrides the configuration defined above.

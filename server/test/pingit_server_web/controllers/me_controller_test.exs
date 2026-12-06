@@ -192,7 +192,7 @@ defmodule PingitServerWeb.MeControllerTest do
       assert after_user.email == before.email
       assert after_user.settings == before.settings
       assert after_user.hashed_password == before.hashed_password
-      assert after_user.reminder_device_id == before.reminder_device_id
+      assert reminder_device_id(after_user) == reminder_device_id(before)
       assert after_user.display_name == "Stable"
     end
 

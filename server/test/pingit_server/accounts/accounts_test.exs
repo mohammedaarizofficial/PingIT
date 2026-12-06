@@ -46,10 +46,28 @@ defmodule PingitServer.Accounts.AccountsTest do
     device
   end
 
-  defp revoke_device!(%Device{} = device) do
-    device
-    |> Ecto.Changeset.change(revoked_at: DateTime.utc_now() |> DateTime.truncate(:microsecond))
-    |> Repo.update!()
+  # A valid revoked tombstone. Setting revoked_at alone violates devices_tombstone_scrub_check, so
+  # every scrubbed field is cleared in the same UPDATE (updated_at stays NULL, as the constraint requires).
+  defp revoke_device!(%Device{id: device_id}) do
+    now = DateTime.utc_now() |> DateTime.truncate(:microsecond)
+
+    {1, _} =
+      Repo.update_all(from(d in Device, where: d.id == ^device_id),
+        set: [
+          revoked_at: now,
+          app_version: nil,
+          os_version: nil,
+          model: nil,
+          push_token: nil,
+          last_seen_at: nil,
+          last_planner_run_at: nil,
+          capabilities: %{},
+          planned_region_count: 0,
+          updated_at: nil
+        ]
+      )
+
+    Repo.get!(Device, device_id)
   end
 
   describe "register_user/1" do
@@ -147,7 +165,7 @@ defmodule PingitServer.Accounts.AccountsTest do
       refute user.id == other.id
       assert user.settings == %{}
       assert user.confirmed_at == nil
-      assert user.reminder_device_id == nil
+      assert PingitServerWeb.AuthHelpers.reminder_device_id(user) == nil
     end
 
     test "normalises the email by trimming whitespace and lowercasing it" do
@@ -376,14 +394,12 @@ defmodule PingitServer.Accounts.AccountsTest do
       assert Accounts.issue_session(user, device) == {:error, :device_unavailable}
     end
 
-    test "uses the database, not the struct, to decide ownership" do
+    test "ownership is decided by device_ownerships, not by the device struct" do
       owner = register_and_fetch()
       stranger = register_and_fetch()
       device = claim_device(owner)
 
-      forged = %{device | user_id: stranger.id}
-
-      assert Accounts.issue_session(stranger, forged) == {:error, :device_unavailable}
+      assert Accounts.issue_session(stranger, device) == {:error, :device_unavailable}
       assert Repo.aggregate(from(t in UserToken, where: t.device_id == ^device.id), :count) == 0
     end
 
@@ -556,13 +572,13 @@ defmodule PingitServer.Accounts.AccountsTest do
       assert Accounts.verify_session(token) == {:error, :unauthorized}
     end
 
-    test "a second revoke of the same token fails" do
+    test "a second revoke of the same token is idempotent (already_ended)" do
       user = register_and_fetch()
       device = claim_device(user)
       {:ok, %{token: token}} = Accounts.issue_session(user, device)
 
       assert {:ok, :revoked} = Accounts.revoke_session(token)
-      assert Accounts.revoke_session(token) == {:error, :unauthorized}
+      assert Accounts.revoke_session(token) == {:ok, :already_ended}
     end
 
     test "revoking one token leaves another device's session active" do

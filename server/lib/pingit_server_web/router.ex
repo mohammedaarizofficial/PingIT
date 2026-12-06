@@ -26,6 +26,14 @@ defmodule PingitServerWeb.Router do
     plug PingitServerWeb.Plugs.RateLimit, :reset
   end
 
+  pipeline :rate_limit_logout do
+    plug PingitServerWeb.Plugs.RateLimit, :logout
+  end
+
+  pipeline :rate_limit_interpret do
+    plug PingitServerWeb.Plugs.RateLimit, :interpret
+  end
+
   pipeline :authenticated do
     plug PingitServerWeb.Plugs.Authenticate
   end
@@ -72,10 +80,21 @@ defmodule PingitServerWeb.Router do
     post "/auth/password/reset", AuthController, :reset
   end
 
+  # Logout is deliberately outside the :authenticated pipeline. It must also end an expired or
+  # revoked session whose ownership is still active, so the controller resolves the bearer token
+  # itself and Accounts.revoke_session/1 decides the outcome (approved recoverable logout). It is
+  # rate limited per client IP before the token is looked up.
   scope "/api/v1", PingitServerWeb do
-    pipe_through [:api, :authenticated]
+    pipe_through [:api, :rate_limit_logout]
 
     delete "/auth/session", AuthController, :logout
+  end
+
+  # AI interpretation: per-user rate limit (paid external API) after the authentication checks.
+  scope "/api/v1", PingitServerWeb do
+    pipe_through [:api, :authenticated, :device_checked, :rate_limit_interpret]
+
+    post "/reminders/interpret", InterpretationController, :create
   end
 
   scope "/api/v1", PingitServerWeb do
@@ -83,13 +102,20 @@ defmodule PingitServerWeb.Router do
 
     get "/me", MeController, :show
     patch "/me", MeController, :update
-
     put "/me/reminder-device", MeController, :reminder_device
 
     get "/devices", DeviceController, :index
     get "/devices/:id", DeviceController, :show
     put "/devices/:id", DeviceController, :update
     delete "/devices/:id", DeviceController, :delete
+
+    get "/reminders", ReminderController, :index
+    post "/reminders", ReminderController, :create
+    get "/reminders/:id", ReminderController, :show
+    patch "/reminders/:id", ReminderController, :update
+    post "/reminders/:id/complete", ReminderController, :complete
+    post "/reminders/:id/snooze", ReminderController, :snooze
+    delete "/reminders/:id", ReminderController, :delete
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development

@@ -44,7 +44,7 @@ jobs:
       POSTGRES_PASSWORD: ci-only-password
       POSTGRES_HOST: localhost
       POSTGRES_PORT: 5432
-      POSTGRES_TEST_DB: pingit_test
+      POSTGRES_TEST_DB: pingit_ci_test
       MIX_ENV: test
 
     steps:

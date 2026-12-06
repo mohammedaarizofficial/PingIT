@@ -11,7 +11,7 @@ defmodule PingitServer.DevicesRollbackTest do
   import PingitServerWeb.AuthHelpers
 
   alias PingitServer.Accounts
-  alias PingitServer.Accounts.{User, UserToken}
+  alias PingitServer.Accounts.UserToken
   alias PingitServer.Devices
   alias PingitServer.Devices.Device
 
@@ -21,7 +21,7 @@ defmodule PingitServer.DevicesRollbackTest do
     Repo.query!("""
     CREATE OR REPLACE FUNCTION pingit_s7_fail_designation() RETURNS trigger AS $$
     BEGIN
-      IF OLD.reminder_device_id IS DISTINCT FROM NEW.reminder_device_id THEN
+      IF OLD.reminder_ownership_id IS DISTINCT FROM NEW.reminder_ownership_id THEN
         RAISE EXCEPTION 'injected designation failure' USING ERRCODE = 'P0001';
       END IF;
       RETURN NEW;
@@ -66,7 +66,7 @@ defmodule PingitServer.DevicesRollbackTest do
     )
   end
 
-  defp designation(user_id), do: Repo.get!(User, user_id).reminder_device_id
+  defp designation(user_id), do: PingitServerWeb.AuthHelpers.reminder_device_id(user_id)
 
   describe "revoke_device/2" do
     test "a failure at the designation step leaves the device, its tokens and the designation unchanged" do

@@ -233,7 +233,7 @@ defmodule PingitServerWeb.DeviceControllerTest do
 
       conn |> authed(a) |> delete(~p"/api/v1/devices/#{b.device.id}")
 
-      assert Repo.get!(PingitServer.Accounts.User, a.user.id).reminder_device_id == nil
+      assert reminder_device_id(a.user.id) == nil
     end
 
     test "another user's device returns 404; the device and its session are unchanged", %{

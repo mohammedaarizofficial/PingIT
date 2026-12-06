@@ -141,6 +141,14 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     {holder, ["tuple", "transactionid"], "%FOR UPDATE%"}
   end
 
+  # Logins take the user row lock first (lock order: user, device, ownership, tokens), so the
+  # concurrent logins queue here rather than at the device insert.
+  defp close_gate({:user_row_lock, user_id}) do
+    {:ok, uuid} = Ecto.UUID.dump(user_id)
+    holder = start_holder("SELECT 1 FROM users WHERE id = $1 FOR UPDATE", [uuid])
+    {holder, ["tuple", "transactionid"], "%FOR UPDATE%"}
+  end
+
   defp open_gate(holder) do
     send(holder.pid, :release)
     assert {:ok, :ok} = Task.await(holder, 30_000)
@@ -311,10 +319,9 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     device_id = Ecto.UUID.generate()
 
     results =
-      run_at_once(@tasks, {:insert_gate, :devices}, fn _i ->
-        with {:ok, authenticated} <- Accounts.authenticate(email, @password),
-             {:ok, device} <- Devices.claim_for_user(authenticated, device_params(device_id)) do
-          Accounts.issue_session(authenticated, device)
+      run_at_once(@tasks, {:user_row_lock, user.id}, fn _i ->
+        with {:ok, authenticated} <- Accounts.authenticate(email, @password) do
+          Accounts.login_session(authenticated, device_params(device_id))
         end
       end)
 
@@ -331,8 +338,18 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     assert Enum.all?(others, &(not is_nil(&1.revoked_at)))
 
     assert Repo.aggregate(from(d in Device, where: d.id == ^device_id), :count) == 1
-    assert %Device{user_id: owner_id} = Repo.get!(Device, device_id)
+    # The identity row has no owner column. Ownership is asserted through device_ownerships.
+    assert %Device{} = Repo.get!(Device, device_id)
+    assert [%{user_id: owner_id}] = active_ownerships(device_id)
     assert owner_id == user.id
+
+    # Exactly one active ownership for the device, held by the logging-in account.
+    assert [%{user_id: ^owner_id, released_at: nil}] =
+             Repo.all(
+               from(o in PingitServer.Devices.DeviceOwnership,
+                 where: o.device_id == ^device_id and is_nil(o.released_at)
+               )
+             )
   end
 
   test "simultaneous claims of one new device id by two users leave exactly one owner" do
@@ -351,13 +368,18 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     assert Enum.count(results, &match?({:ok, _}, &1)) == 1
     assert Enum.count(results, &(&1 == {:error, :device_unavailable})) == 1
 
-    winner_id =
-      Enum.find_value(results, fn
-        {:ok, %Device{user_id: uid}} -> uid
-        _ -> nil
-      end)
+    # The winner is the account holding the single active ownership.
+    assert %Device{} = Repo.get!(Device, device_id)
+    assert [%{user_id: winner_id}] = active_ownerships(device_id)
+    assert winner_id in Enum.map(owners, & &1.id)
+  end
 
-    assert %Device{user_id: ^winner_id} = Repo.get!(Device, device_id)
+  defp active_ownerships(device_id) do
+    Repo.all(
+      from(o in PingitServer.Devices.DeviceOwnership,
+        where: o.device_id == ^device_id and is_nil(o.released_at)
+      )
+    )
   end
 
   # M1-F S7: designation and revocation both take the user row, then the device row. The
@@ -378,7 +400,7 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     assert match?({:ok, %User{}}, designate) or designate == {:error, :not_found}
 
     assert %Device{revoked_at: %DateTime{}} = Repo.get!(Device, device.id)
-    assert Repo.get!(User, user.id).reminder_device_id == nil
+    assert PingitServerWeb.AuthHelpers.reminder_device_id(user.id) == nil
   end
 
   # M1-F S7: login (issue_session/2) and designation both lock the user row first, then the
@@ -394,9 +416,9 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
         2 -> Devices.designate_reminder_device(user, %{"device_id" => device.id})
       end)
 
-    assert [{:ok, %{token: token}}, {:ok, %User{reminder_device_id: designated}}] = results
-    assert designated == device.id
-    assert Repo.get!(User, user.id).reminder_device_id == device.id
+    assert [{:ok, %{token: token}}, {:ok, %User{} = designated_user}] = results
+    assert PingitServerWeb.AuthHelpers.reminder_device_id(designated_user) == device.id
+    assert PingitServerWeb.AuthHelpers.reminder_device_id(user.id) == device.id
     assert {:ok, _} = Accounts.verify_session(token)
   end
 
@@ -429,7 +451,7 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
     end
 
     assert %Device{revoked_at: %DateTime{}} = Repo.get!(Device, device.id)
-    assert Repo.get!(User, user.id).reminder_device_id == nil
+    assert PingitServerWeb.AuthHelpers.reminder_device_id(user.id) == nil
 
     active_sessions =
       Repo.aggregate(
@@ -442,5 +464,39 @@ defmodule PingitServer.Accounts.ConcurrencyTest do
       )
 
     assert active_sessions == 0
+  end
+
+  # Recoverable logout (approved rule). An expired session whose ownership is still active, and a new
+  # login for the same account and device, race. Both take the user row first. Whichever runs first,
+  # the newest session must stay valid and its device must keep an active ownership for this user.
+  # A logout that runs after the login is refused, because a live session references that ownership.
+  test "recoverable logout and a new login at once never release the newer session's ownership" do
+    user = register!("race.logout#{System.unique_integer([:positive])}@example.com")
+    device_id = Ecto.UUID.generate()
+    {:ok, %{token: old_token}} = Accounts.login_session(user, device_params(device_id))
+
+    expired =
+      DateTime.utc_now() |> DateTime.add(-3600, :second) |> DateTime.truncate(:microsecond)
+
+    Repo.update_all(from(t in UserToken, where: t.user_id == ^user.id and t.context == "session"),
+      set: [expires_at: expired]
+    )
+
+    results =
+      run_at_once(2, {:user_row_lock, user.id}, fn
+        1 -> Accounts.revoke_session(old_token)
+        2 -> Accounts.login_session(user, device_params(device_id))
+      end)
+
+    assert [logout, login] = results
+    assert {:ok, %{token: new_token}} = login
+    assert {:ok, _} = Accounts.verify_session(new_token)
+
+    assert [%{user_id: owner_id}] = active_ownerships(device_id)
+    assert owner_id == user.id
+
+    # Either order is correct: the logout released the orphan first and the login claimed a new
+    # ownership, or the login reused the ownership and the logout was refused.
+    assert logout in [{:ok, :revoked}, {:error, :unauthorized}]
   end
 end

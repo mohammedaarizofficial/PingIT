@@ -1,85 +1,127 @@
 defmodule PingitServer.Devices do
   @moduledoc """
-  Devices context (module-1-authentication.md sections 5.2, 7.1, 10 and 15).
+  Devices context (module-1-authentication.md sections 5.2, 7.1, 10 and 15; device ownership MVP).
 
-  A device id can be claimed by an unclaimed device, or by the user who already owns
-  an active device with that id. Two cases are refused with the same generic
-  `:device_unavailable` result: a device owned by another user, and any revoked
-  device (including one the caller owns). Revoked devices are never reactivated here.
+  A device (`PingitServer.Devices.Device`) is a permanent identity. Ownership is recorded in
+  `PingitServer.Devices.DeviceOwnership`: each claim creates a new ownership row, and at most one
+  row per device is active (`released_at IS NULL`).
 
-  Re-login by the owner of an active device refreshes its `app_version`, `os_version`,
-  `model` and `last_seen_at` from the submitted details. Platform and ownership never
-  change. Ownership is set from the authenticated user, never from params.
+  - A claim succeeds for an unclaimed device, a device released by logout, or a device the
+    caller already actively owns (the metadata is refreshed). Another account's active device,
+    and any revoked device, are refused with the generic `:device_unavailable`.
+  - Logout releases the ownership (`release_locked/4`, reason `"logout"`). Explicit revocation
+    ends it with reason `"revoked"`, sets `revoked_at`, which blocks any future claim, and
+    scrubs the device to a tombstone (`tombstone_device!/3`).
+  - The device identity has no owner column. Ownership comes only from `device_ownerships`
+    (M7b removed `devices.user_id`). A reminder designation is stored only as
+    `users.reminder_ownership_id`; the device is derived from that ownership.
+  - Platform is fixed once the device is first claimed.
+
+  Lock order everywhere: user row, then device row, then ownership row, then token rows.
+  Ownership is never set from request params.
   """
   import Ecto.Changeset, only: [get_field: 2, put_change: 3]
   import Ecto.Query, only: [from: 2]
 
   alias PingitServer.Accounts.{User, UserToken}
-  alias PingitServer.Devices.Device
+  alias PingitServer.Devices.{Device, DeviceOwnership}
   alias PingitServer.Repo
 
   # Metadata a device owner may replace (M1-F S7). Every other key is refused.
   @editable_metadata ~w(app_version os_version model)
 
   @doc """
-  Claims the device described by `attrs` for `user`.
+  Claims the device described by `attrs` for `user` in its own transaction.
 
-  Returns `{:ok, device}` when the device is new (now owned by `user`), or when it is an
-  active device already owned by `user` (metadata refreshed). Returns
-  `{:error, :device_unavailable}` for a device owned by another user or any revoked
-  device. Returns `{:error, changeset}` for invalid attributes.
-
-  The insert uses `ON CONFLICT DO NOTHING` without a conflict target, so a unique conflict on
-  any index (the primary key, the `(user_id, id)` ownership index, or the push-token index)
-  is ignored rather than raised. The row is then read back to decide: if no row exists, the
-  insert was ignored and the claim is refused with `{:error, :device_unavailable}`.
+  Returns `{:ok, device}` for a new or released device, or for an active device the user
+  already owns. Returns `{:error, :device_unavailable}` for another account's active device or
+  any revoked device. Returns `{:error, changeset}` for invalid attributes.
   """
   @spec claim_for_user(User.t(), map()) ::
           {:ok, Device.t()} | {:error, :device_unavailable} | {:error, Ecto.Changeset.t()}
   def claim_for_user(%User{id: user_id}, attrs) when is_map(attrs) do
     now = utc_now()
+    changeset = build_claim_changeset(user_id, attrs, now)
 
-    changeset =
-      %Device{}
-      |> Device.claim_changeset(attrs)
-      |> put_change(:user_id, user_id)
-      |> put_change(:last_seen_at, now)
-
-    if changeset.valid? do
-      device_id = get_field(changeset, :id)
-
-      case Repo.insert(changeset, on_conflict: :nothing) do
-        {:ok, _} -> finish_claim(device_id, user_id, changeset, now)
-        {:error, failed} -> {:error, failed}
-      end
-    else
-      {:error, changeset}
-    end
+    if changeset.valid?,
+      do: run_claim(user_id, changeset, now),
+      else: {:error, changeset}
   end
 
   def claim_for_user(_user, _attrs), do: {:error, :device_unavailable}
 
-  defp finish_claim(device_id, user_id, changeset, now) do
-    case Repo.get(Device, device_id) do
-      %Device{user_id: ^user_id, revoked_at: nil} = device ->
-        refresh_for_platform(device, get_field(changeset, :platform), changeset, now)
+  defp run_claim(user_id, changeset, now) do
+    result =
+      Repo.transaction(fn ->
+        lock_user(user_id)
+        claim_locked(user_id, changeset, now)
+      end)
 
-      _ ->
-        {:error, :device_unavailable}
+    case result do
+      {:ok, {device, _ownership}} -> {:ok, device}
+      {:error, reason} -> {:error, reason}
     end
   end
 
-  # A device's platform is fixed once claimed. A login that names a different platform
-  # for an existing device is refused with the generic result and changes nothing.
-  defp refresh_for_platform(%Device{platform: platform} = device, platform, changeset, now) do
-    refresh(device, changeset, now)
+  @doc false
+  # The validated changeset for a claim. Used by `claim_for_user/2` and by the atomic login in
+  # `PingitServer.Accounts.login_session/2`.
+  #
+  # The identity insert has no owner column (`devices.user_id` was removed by M7b). Ownership is
+  # recorded only by the device_ownerships row created in `attach_ownership/4`. The `user_id`
+  # argument is kept for that step and for the callers' signature; it does not reach the devices row.
+  def build_claim_changeset(_user_id, attrs, now) do
+    %Device{}
+    |> Device.claim_changeset(attrs)
+    |> put_change(:last_seen_at, now)
   end
 
-  defp refresh_for_platform(_device, _submitted_platform, _changeset, _now) do
-    {:error, :device_unavailable}
+  @doc false
+  # Must run inside a transaction whose user row the caller has already locked. Creates the
+  # identity if needed, locks it, refuses revoked or foreign devices, then reuses or creates the
+  # active ownership. Returns `{device, ownership}`, or rolls back with `:device_unavailable`.
+  def claim_locked(user_id, changeset, now) do
+    device_id = get_field(changeset, :id)
+
+    case Repo.insert(changeset, on_conflict: :nothing) do
+      {:ok, _} -> :ok
+      {:error, _failed} -> Repo.rollback(:device_unavailable)
+    end
+
+    case lock_device_row(device_id) do
+      nil ->
+        Repo.rollback(:device_unavailable)
+
+      %Device{revoked_at: revoked} when not is_nil(revoked) ->
+        Repo.rollback(:device_unavailable)
+
+      %Device{platform: platform} = device ->
+        if platform == get_field(changeset, :platform),
+          do: attach_ownership(user_id, device, changeset, now),
+          else: Repo.rollback(:device_unavailable)
+    end
   end
 
-  defp refresh(device, changeset, now) do
+  defp attach_ownership(user_id, device, changeset, now) do
+    case active_ownership_locked(device.id) do
+      %DeviceOwnership{user_id: ^user_id} = owned ->
+        {refresh_metadata!(device, changeset, now), owned}
+
+      %DeviceOwnership{} ->
+        Repo.rollback(:device_unavailable)
+
+      nil ->
+        ownership =
+          case Repo.insert(DeviceOwnership.claim_changeset(device.id, user_id, now)) do
+            {:ok, inserted} -> inserted
+            {:error, _changeset} -> Repo.rollback(:device_unavailable)
+          end
+
+        {refresh_metadata!(device, changeset, now), ownership}
+    end
+  end
+
+  defp refresh_metadata!(device, changeset, now) do
     attrs = %{
       app_version: get_field(changeset, :app_version),
       os_version: get_field(changeset, :os_version),
@@ -90,23 +132,26 @@ defmodule PingitServer.Devices do
     |> Device.refresh_changeset(attrs)
     |> put_change(:last_seen_at, now)
     |> Repo.update()
+    |> unwrap_or_rollback()
   end
 
   @doc """
-  Active devices owned by `user` (M1-F S7), newest first, with the device id as a
-  deterministic tie-breaker. Revoked devices and other users' devices are never included.
+  Active devices owned by `user`, newest first, with the device id as a deterministic tie-breaker.
+  Revoked devices, released devices and other users' devices are never included.
   """
   @spec list_active(User.t()) :: [Device.t()]
   def list_active(%User{id: user_id}) do
     Repo.all(
       from d in Device,
-        where: d.user_id == ^user_id and is_nil(d.revoked_at),
+        join: o in DeviceOwnership,
+        on: o.device_id == d.id,
+        where: o.user_id == ^user_id and is_nil(o.released_at) and is_nil(d.revoked_at),
         order_by: [desc: d.inserted_at, desc: d.id]
     )
   end
 
   @doc """
-  One active device owned by `user` (M1-F S7). A foreign, missing, revoked or malformed id
+  One active device owned by `user`. A foreign, missing, released, revoked or malformed id
   returns `nil`, so the caller cannot tell these cases apart.
   """
   @spec get_active(User.t(), term()) :: Device.t() | nil
@@ -115,7 +160,11 @@ defmodule PingitServer.Devices do
       {:ok, device_id} ->
         Repo.one(
           from d in Device,
-            where: d.id == ^device_id and d.user_id == ^user_id and is_nil(d.revoked_at)
+            join: o in DeviceOwnership,
+            on: o.device_id == d.id,
+            where:
+              d.id == ^device_id and o.user_id == ^user_id and is_nil(o.released_at) and
+                is_nil(d.revoked_at)
         )
 
       :error ->
@@ -124,11 +173,11 @@ defmodule PingitServer.Devices do
   end
 
   @doc """
-  Full replacement of an active device's `app_version`, `os_version` and `model` (M1-F S7).
-  All three are required. Any other key is refused with a `fields` error, and nothing changes.
-  Platform, ownership, `last_seen_at` and revocation are never changed here.
+  Full replacement of an active device's `app_version`, `os_version` and `model`. All three are
+  required. Any other key is refused with a `fields` error, and nothing changes. Platform,
+  ownership, `last_seen_at` and revocation are never changed here.
 
-  Returns `{:error, :not_found}` for a foreign, missing, revoked or malformed id.
+  Returns `{:error, :not_found}` for a foreign, released, revoked or malformed id.
   """
   @spec update_metadata(User.t(), term(), map()) ::
           {:ok, Device.t()} | {:error, :not_found} | {:error, Ecto.Changeset.t()}
@@ -142,9 +191,8 @@ defmodule PingitServer.Devices do
     end
   end
 
-  # Runs inside the transaction opened by update_metadata/3: lock the device row, then update it.
   defp update_locked(user_id, device_id, params) do
-    case lock_device(device_id, user_id) do
+    case lock_device_for_user(user_id, device_id) do
       nil ->
         Repo.rollback(:not_found)
 
@@ -185,14 +233,13 @@ defmodule PingitServer.Devices do
   end
 
   @doc """
-  Revokes an active device owned by `user` (M1-F S7), in one transaction.
+  Explicitly revokes a device owned by `user`, in one transaction. Its active ownership ends with
+  reason `"revoked"`, its session tokens are revoked, and the reminder designation is cleared.
+  The device becomes a tombstone: `revoked_at` is set (permanently blocking any future claim)
+  and the account-specific metadata is cleared in the same transaction. Platform, id and
+  inserted_at are kept.
 
-  Lock order is user row, then device row, then the user's token rows. This matches
-  `Accounts.issue_session/2` and the password-reset paths, so the three cannot deadlock.
-  The device is soft-revoked (`revoked_at`). Its active session tokens are revoked, and the
-  user's reminder designation is cleared if it points at this device.
-
-  Returns `{:error, :not_found}` for a foreign, missing, already revoked or malformed id.
+  Returns `{:error, :not_found}` for a foreign, released, already revoked or malformed id.
   """
   @spec revoke_device(User.t(), term()) :: {:ok, :revoked} | {:error, :not_found}
   def revoke_device(%User{id: user_id}, id) do
@@ -205,45 +252,57 @@ defmodule PingitServer.Devices do
     end
   end
 
+  # Lock order: user row, device row (both taken by the caller), then the ownership row and the
+  # session tokens inside `release_locked/4`. The tombstone update touches only the device row,
+  # which this transaction already holds, so it takes no new lock.
   defp revoke_locked(user_id, device_id) do
     lock_user(user_id)
 
-    case lock_device(device_id, user_id) do
+    case lock_device_for_user(user_id, device_id) do
       nil ->
         Repo.rollback(:not_found)
 
       _device ->
         now = utc_now()
 
-        Repo.update_all(from(d in Device, where: d.id == ^device_id), set: [revoked_at: now])
-
-        Repo.update_all(
-          from(t in UserToken,
-            where:
-              t.device_id == ^device_id and t.user_id == ^user_id and t.context == "session" and
-                is_nil(t.revoked_at)
-          ),
-          set: [revoked_at: now]
-        )
-
-        Repo.update_all(
-          from(u in User,
-            where: u.id == ^user_id and u.reminder_device_id == ^device_id
-          ),
-          set: [reminder_device_id: nil, updated_at: now]
-        )
-
+        release_locked(user_id, device_id, "revoked", now)
+        tombstone_device!(device_id, now)
         :revoked
     end
   end
 
+  # Permanent revocation creates the tombstone in one UPDATE: `revoked_at` is set and every
+  # account-specific field is cleared together. Platform, id and inserted_at are kept. The
+  # UPDATE runs after `release_locked/4`, because that step writes `updated_at` and the
+  # tombstone requires it to be NULL. The statement is part of the revocation transaction, so a
+  # failure anywhere rolls back both the scrub and the revocation.
+  #
+  # Ordinary logout never calls this. It only releases the ownership.
+  defp tombstone_device!(device_id, now) do
+    {1, _} =
+      Repo.update_all(from(d in Device, where: d.id == ^device_id),
+        set: [
+          revoked_at: now,
+          app_version: nil,
+          os_version: nil,
+          model: nil,
+          push_token: nil,
+          capabilities: %{},
+          last_seen_at: nil,
+          last_planner_run_at: nil,
+          planned_region_count: 0,
+          updated_at: nil
+        ]
+      )
+  end
+
   @doc """
-  Designates an active device owned by `user` as the reminder device (M1-F S7).
+  Designates an active device owned by `user` as the reminder device. The designation records
+  both the device and the active ownership.
 
   `params` must contain exactly one key, `device_id`, holding a UUID. A missing, null or
-  malformed value, or any other key, returns `{:error, changeset}` (422). A foreign, missing
-  or revoked device returns `{:error, :not_found}`. Both checks run after the user row and
-  the device row are locked, in the same order as `revoke_device/2`.
+  malformed value, or any other key, returns `{:error, changeset}` (422). A foreign, released or
+  revoked device returns `{:error, :not_found}`.
   """
   @spec designate_reminder_device(User.t(), map()) ::
           {:ok, User.t()} | {:error, :not_found} | {:error, Ecto.Changeset.t()}
@@ -257,19 +316,84 @@ defmodule PingitServer.Devices do
     end
   end
 
-  # Lock order: user row, then device row, then the update. Either lock finding no row rolls back.
+  # Lock order: user row, then device row, then the ownership row. Each missing row rolls back.
   defp designate_locked(user_id, device_id) do
     user = lock_user(user_id) || Repo.rollback(:not_found)
-    _device = lock_device(device_id, user_id) || Repo.rollback(:not_found)
+    _device = lock_device_for_user(user_id, device_id) || Repo.rollback(:not_found)
+    ownership = active_ownership_locked(device_id) || Repo.rollback(:not_found)
 
+    # The designation is the ownership row only. Its device is `ownership.device_id`, which equals
+    # `device_id` because the ownership was looked up for that device.
     user
-    |> User.server_changeset(%{reminder_device_id: device_id})
+    |> User.server_changeset(%{reminder_ownership_id: ownership.id})
     |> Repo.update()
     |> unwrap_or_rollback()
   end
 
-  defp unwrap_or_rollback({:ok, value}), do: value
-  defp unwrap_or_rollback({:error, changeset}), do: Repo.rollback(changeset)
+  @doc false
+  # Logout and revocation: ends the active ownership of `user_id` for `device_id`, revokes every
+  # session of that ownership (and any legacy session of the same user and device), clears a
+  # designation that points at it, and resets the device's per-owner state.
+  #
+  # The caller must already hold the user and device locks. Returns `:released`, or `:none` when
+  # `user_id` holds no active ownership of the device.
+  def release_locked(user_id, device_id, reason, now)
+      when reason in ["logout", "revoked"] do
+    case active_ownership_locked(device_id) do
+      %DeviceOwnership{user_id: ^user_id} = ownership ->
+        Repo.update_all(
+          from(o in DeviceOwnership, where: o.id == ^ownership.id),
+          set: [released_at: now, release_reason: reason, updated_at: now]
+        )
+
+        revoke_ownership_sessions(ownership.id, user_id, device_id, now)
+        clear_designation(user_id, ownership.id, now)
+        reset_device_owner_state(device_id, now)
+        :released
+
+      _other ->
+        :none
+    end
+  end
+
+  defp revoke_ownership_sessions(ownership_id, user_id, device_id, now) do
+    Repo.update_all(
+      from(t in UserToken,
+        where:
+          t.context == "session" and is_nil(t.revoked_at) and
+            (t.ownership_id == ^ownership_id or
+               (t.user_id == ^user_id and t.device_id == ^device_id))
+      ),
+      set: [revoked_at: now]
+    )
+  end
+
+  # Clears only a designation that points at this user's ending ownership. A designation of another
+  # user, or of a different ownership, is never touched.
+  defp clear_designation(user_id, ownership_id, now) do
+    Repo.update_all(
+      from(u in User,
+        where: u.id == ^user_id and u.reminder_ownership_id == ^ownership_id
+      ),
+      set: [reminder_ownership_id: nil, updated_at: now]
+    )
+  end
+
+  # Per-owner state is not carried across ownership boundaries. The identity keeps only its
+  # permanent fields (id, platform, inserted_at, revoked_at) and the installation metadata.
+  defp reset_device_owner_state(device_id, now) do
+    Repo.update_all(
+      from(d in Device, where: d.id == ^device_id),
+      set: [
+        last_seen_at: nil,
+        last_planner_run_at: nil,
+        planned_region_count: 0,
+        push_token: nil,
+        capabilities: %{},
+        updated_at: now
+      ]
+    )
+  end
 
   defp parse_device_id(params) when is_map(params) do
     unknown = params |> Map.keys() |> Enum.map(&to_string/1) |> Kernel.--(["device_id"])
@@ -304,17 +428,42 @@ defmodule PingitServer.Devices do
      )}
   end
 
+  @doc false
+  # The device row, locked, only when `user_id` holds its active ownership and it is not revoked.
+  # Locks the device row alone (`FOR UPDATE OF d0`, Ecto's alias for the first binding), so the
+  # ownership row is not locked here.
+  def lock_device_for_user(user_id, device_id) do
+    Repo.one(
+      from d in Device,
+        join: o in DeviceOwnership,
+        on: o.device_id == d.id,
+        where:
+          d.id == ^device_id and o.user_id == ^user_id and is_nil(o.released_at) and
+            is_nil(d.revoked_at),
+        lock: "FOR UPDATE OF d0"
+    )
+  end
+
+  @doc false
+  # The active ownership of a device, locked. `nil` when the device has none.
+  def active_ownership_locked(device_id) do
+    Repo.one(
+      from o in DeviceOwnership,
+        where: o.device_id == ^device_id and is_nil(o.released_at),
+        lock: "FOR UPDATE"
+    )
+  end
+
+  defp lock_device_row(device_id) do
+    Repo.one(from d in Device, where: d.id == ^device_id, lock: "FOR UPDATE")
+  end
+
   defp lock_user(user_id) do
     Repo.one(from u in User, where: u.id == ^user_id, lock: "FOR UPDATE")
   end
 
-  defp lock_device(device_id, user_id) do
-    Repo.one(
-      from d in Device,
-        where: d.id == ^device_id and d.user_id == ^user_id and is_nil(d.revoked_at),
-        lock: "FOR UPDATE"
-    )
-  end
+  defp unwrap_or_rollback({:ok, value}), do: value
+  defp unwrap_or_rollback({:error, reason}), do: Repo.rollback(reason)
 
   defp utc_now, do: DateTime.utc_now() |> DateTime.truncate(:microsecond)
 end

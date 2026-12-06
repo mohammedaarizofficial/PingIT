@@ -17,7 +17,7 @@ This plan reorganises the roadmap's Phases 0-8 into ten modules. It does not cha
 | Module | Title | Status |
 |---|---|---|
 | 0 | Foundation | In progress (implemented; acceptance items open) |
-| 1 | Authentication | In progress (M1-B1 4c581cf, M1-B2 201dc64 and M1-C0/M1-C1 93c9a64 committed and present on `origin/feature/module-1-backend-b1`; M1-C2 c45e6a6 committed and pushed; M1-C4 (43f6776), M1-C5 (aaed2b2) and M1-C6 (8027d93) committed; M1-F S0–S4 accepted (db4fb37), S5–S6 accepted (not yet committed), S7 pending; M1-D/E not started). C2 endpoints must not be treated as safe for public exposure until M1-C4 is implemented and verified |
+| 1 | Authentication | In progress (M1-B1 4c581cf, M1-B2 201dc64 and M1-C0/M1-C1 93c9a64 committed and present on `origin/feature/module-1-backend-b1`; M1-C2 c45e6a6 committed and pushed; M1-C4 (43f6776), M1-C5 (aaed2b2) and M1-C6 (8027d93) committed and pushed; M1-F S0–S4 accepted (db4fb37); S5 (7606bfe) and S6 (2246c07) accepted, committed locally, not pushed; S7 (fe917929) committed locally, owner acceptance pending; M1-D/E partly implemented on the mobile branch, not accepted; Module 1 not closed). C2 endpoints must not be treated as safe for public exposure until M1-C4 is implemented and verified |
 | 2 | Core reminders | Not started |
 | 3 | Time-based notifications | Not started |
 | 4 | AI interpretation | Not started |
@@ -57,11 +57,11 @@ Recorded to remove ambiguity between Module 1 tasks and Phase 1 carry-over tasks
 | M1-C0 | CI-1 Credo | Committed `93c9a64`, on origin. GitHub Actions has not run it |
 | M1-C1 | `Accounts` and `Devices` contexts, tokens, sessions | Committed `93c9a64`, on origin. Commit message: not yet accepted by the owner |
 | M1-C2 | HTTP authentication endpoints (the only meaning of M1-C2) | Committed `c45e6a6` and pushed. `26da615` (LF policy for HEEx) is also committed and pushed |
-| M1-C4 | Rate limiting (RateLimiter in the supervision tree, plugs, 429 handling) | Not started |
-| M1-C5 | OpenAPI (OAS1), generated TypeScript types (OAS2), drift checks (OAS3) | Not started |
-| M1-C6 | CI-2 Dialyzer, CI-3 `:concurrency` CI job, LD1 LiveDashboard verification | Not started |
-| M1-F | Remaining auth slice: password reset, device and profile endpoints (legacy slice B) | S0 documentation reconciled 2026-11-29; S1–S4 implemented and accepted (db4fb37); S5–S6 accepted; S7 pending |
-| M1-D / M1-E | Mobile (SecureStore, request core, auth state / registration and login screens) | Not started |
+| M1-C4 | Rate limiting (RateLimiter in the supervision tree, plugs, 429 handling) | Committed `43f6776` and pushed. Focused rerun on 2026-12-05: 46 passed. No separate verification record existed before the 2026-12-05 reconciliation |
+| M1-C5 | OpenAPI (OAS1), generated TypeScript types (OAS2), drift checks (OAS3) | Committed `aaed2b2` and pushed. OAS1 and the spec drift check (OAS3, partly) are done; OAS2 (generated types) is not implemented |
+| M1-C6 | CI-2 Dialyzer, CI-3 `:concurrency` CI job, LD1 LiveDashboard verification | Committed `8027d93` and pushed. Dialyzer and the concurrency job were verified locally; the GitHub Actions result is not recorded |
+| M1-F | Remaining auth slice: password reset, device and profile endpoints (legacy slice B) | S0 documentation reconciled 2026-11-29; S1–S4 accepted (db4fb37); S5 (7606bfe) and S6 (2246c07) accepted, committed locally, not pushed; S7 (fe917929) implemented and committed locally, owner acceptance pending |
+| M1-D / M1-E | Mobile (SecureStore, request core, auth state / registration and login screens) | Partly implemented on the mobile branch (auth, device and recovery clients; some uncommitted). Not accepted; device checks not recorded |
 | CO1 | SQLite foundation (legacy roadmap C1, SQ1) | Not started |
 | CO2 | Fake AI adapters and BreakerSupervisor (the only meaning of CO2) | Not started |
 | CO3 | Fake location adapters | Not started |
@@ -153,7 +153,7 @@ Scaffold and health endpoint tested; app-to-backend connectivity confirmed; CI (
 
 ## MODULE 1 — AUTHENTICATION
 
-**Status:** In progress. Task labels: see "Canonical task labels and legacy mapping" above. M1-B1 (Argon2 dependency and configuration) is committed as 4c581cf on `feature/module-1-backend-b1`, pushed to origin, and independently reviewed. M1-B2 (database layer: migrations and schemas) implemented, accepted by the owner and committed as 201dc64 (on origin). M1-C0 (CI-1 Credo) and M1-C1 (contexts, tokens, sessions) are committed as 93c9a64 (on origin; per its commit message, M1-C1 is not yet accepted by the owner and GitHub Actions has not run). M1-C2 (HTTP authentication endpoints) is committed locally as c45e6a6 and not pushed. M1-C4, M1-C5, M1-C6, M1-F and M1-D/E are not started. The C2 endpoints must not be treated as safe for public exposure until M1-C4 is implemented and verified. Redaction requirements are a documented carryover (`docs/module-1-authentication.md` section 11; `docs/module-1-record.md`).
+**Status:** In progress. Task labels: see "Canonical task labels and legacy mapping" above. M1-B1 (Argon2 dependency and configuration) is committed as 4c581cf on `feature/module-1-backend-b1`, pushed to origin, and independently reviewed. M1-B2 (database layer: migrations and schemas) implemented, accepted by the owner and committed as 201dc64 (on origin). M1-C0 (CI-1 Credo) and M1-C1 (contexts, tokens, sessions) are committed as 93c9a64 (on origin; per its commit message, M1-C1 is not yet accepted by the owner and GitHub Actions has not run). M1-C2 (HTTP authentication endpoints) is committed and pushed as c45e6a6. M1-C4 (`43f6776`), M1-C5 (`aaed2b2`), M1-C6 (`8027d93`) and the M1-F slices S5 to S7 are implemented and committed; S5 to S7 are local only at the last fetch. M1-D/E is partly implemented and not accepted. Module 1 is not closed. The C2 endpoints remain gated for public exposure by the production decisions in `docs/module-1-record.md`, not by M1-C4 itself. Redaction requirements are a documented carryover (`docs/module-1-authentication.md` section 11; `docs/module-1-record.md`).
 
 ### 1. Goal
 Users can register, log in and out on a device, and every protected API call is authorized server-side.

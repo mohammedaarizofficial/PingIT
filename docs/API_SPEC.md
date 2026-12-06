@@ -42,7 +42,7 @@ All routes below are under `/api/v1` (approved 2026-11-27; no unversioned authen
 |---|---|---|
 | POST | `/api/v1/auth/register` | `{email, password, display_name, timezone, locale?}` → `202 {"status": "accepted"}` for new **and** duplicate emails (identical body and status) · `400 bad_request` (malformed JSON) · `422 validation_failed` · `429` · `503` |
 | POST | `/api/v1/auth/login` | `{email, password, device}` → `200 Session` · `401 unauthorized` (identical for unknown email, wrong password, malformed email and oversized password) · `400` · `422` · `429` · `503` |
-| DELETE | `/api/v1/auth/session` | Bearer auth (no `X-Device-Id`) → `204` with no body (revokes the caller's current token only) · `401` |
+| DELETE | `/api/v1/auth/session` | Bearer auth only (no `X-Device-Id`). The presented token is resolved by its hash, including expired and revoked rows. `204` with no body when: the session is live (it ends and its ownership is released); the ownership was already released, so a retry is idempotent; or the session is expired or revoked and its ownership is still active with no live session referencing it (that ownership is released). `401` with the generic body when the token is unknown or malformed, or when it is a superseded token whose active ownership a live session still references. In every `401` case nothing changes. Never releases an ownership from `X-Device-Id` alone, and never revives a revoked device. Rate limit: 30 attempts per 15 minutes per client IP, counting every attempt (valid or not); above that, `429 rate_limited` with an integer `Retry-After`. Responses never reveal whether a token exists or is expired, revoked or superseded. |
 | POST | `/api/v1/auth/password/forgot` | `{email}` → `202 {"status": "accepted"}` for known and unknown emails (identical) · `422 validation_failed` (malformed email) · `429 rate_limited` (`Retry-After`; per IP 5/hour and per normalized email 3/hour, before account lookup) · `503 service_unavailable` (limiter unavailable, or production delivery not configured; see 2.1) |
 | POST | `/api/v1/auth/password/reset` | `{token, password}` → `204` (single-use token; revokes all sessions of the user) · `422 validation_failed` (password policy checked first; then `details: {"token": ["is invalid or has expired"]}` for any unusable token) · `429 rate_limited` (per IP, 20 per 15 minutes, `Retry-After`). No 503: reset works while the mailer is unavailable (M1-F S4, approved). |
 
@@ -86,7 +86,138 @@ Device responses never include `user_id`, `push_token` or internal authenticatio
 
 ## 4. Reminders
 
-### Resource
+### MVP reminder endpoints (implemented)
+
+Status: **implemented and locally verified** for the MVP reminder domain (migration `20261201100001_create_reminders`). The Module 2 reminder design further down this section is **approved but deferred and not implemented in the MVP**.
+
+**Authentication.** Every endpoint below requires `Authorization: Bearer <session_token>` and `X-Device-Id: <device id>`. The device id must match the device of the token. A missing or mismatched header, or an invalid token, returns the generic `401 unauthorized`. The server scopes every query and write to the authenticated user. Foreign, missing, deleted and malformed ids all return the same `404 not_found` with the same body, so ownership is never revealed.
+
+**Envelopes.** A single reminder is `{"reminder": {...}}`. A collection is `{"reminders": [...]}`. Errors use the standard envelope (`{"error": {"code", "message", "details"}}`).
+
+**Reminder object** (every response):
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | UUID string | Server-generated |
+| `task` | string | Required on create; max 100 graphemes |
+| `notes` | string or null | Optional; max 500 graphemes |
+| `trigger_type` | `"time"` or `"location"` | Required on create |
+| `scheduled_at` | UTC timestamp or null | Time reminders only (see Timestamps) |
+| `place_categories` | array of strings | Location reminders only; empty array otherwise |
+| `radius_m` | integer | Metres, 50–5000; default `200`. Stored for every reminder |
+| `status` | `"active"`, `"completed"` or `"cancelled"` | See Status rules |
+| `snooze_until` | UTC timestamp or null | Set only by snooze (see Snooze) |
+| `completed_at` | UTC timestamp or null | Set on the first successful completion |
+| `lock_version` | integer, at least 1 | Optimistic lock (see Optimistic locking) |
+| `inserted_at`, `updated_at` | UTC timestamps | Server-managed |
+
+Owner id and deletion time are never returned.
+
+**Trigger rules** (applied on create, and on update to the merged result):
+- `trigger_type: "time"` requires `scheduled_at`, which must be in the future at the time of the request. It must not contain `place_categories`.
+- `trigger_type: "location"` requires a non-empty `place_categories`. It must not contain `scheduled_at` (send `"scheduled_at": null` when switching a reminder from time to location).
+- `place_categories` values must come from the allowlist: `grocery_store`, `pharmacy`, `hardware_store`, `bank`, `post_office`, `fuel_station`, `restaurant`, `cafe`, `electronics_store`, `pet_store` (provisional MVP vocabulary; the last two were added in Milestone 1 AI interpretation, so reminder CRUD and interpretation share one list).
+- `task` and `notes` reject control characters.
+- `radius_m` must be an integer from 50 to 5000. It is accepted for time reminders too and is stored unchanged.
+
+**Unknown and server-controlled fields** are rejected with `422 validation_failed` under `details.fields`, and nothing is changed. On create, the rejected keys include `status`, `lock_version`, `user_id`, `id`, `completed_at`, `deleted_at` and `snooze_until`. On update, `snooze_until` is rejected too.
+
+**Status rules.**
+- A new reminder is `active`.
+- `complete` moves an active reminder to `completed`.
+- `PATCH` may set `status` to `active` or `cancelled` only. Setting `completed` through `PATCH` returns `422`.
+- A `completed` reminder cannot be edited or snoozed (`409 conflict`).
+- A `cancelled` reminder cannot be completed or snoozed (`409 conflict`). It can be edited, and `PATCH` may set it back to `active`.
+
+**Optimistic locking.** `lock_version` starts at `1` on create.
+- Each successful `PATCH`, each successful first `complete`, each successful `snooze` and each successful `DELETE` increments it by exactly one. A `PATCH` increments it even when no value changes.
+- A repeated `complete` of an already completed reminder returns `200` with the unchanged reminder, and does **not** increment `lock_version`.
+- A refused request never increments `lock_version`.
+- `PATCH` and `snooze` require `lock_version` in the JSON body. `DELETE` requires it in the query string (`?lock_version=N`). The value must equal the stored value. It may be sent as a JSON integer or a numeric string.
+- A missing `lock_version` returns `422` with `details.lock_version`. A non-numeric value also returns `422`.
+- A value that does not equal the stored value returns `409 conflict`.
+- A `409` response includes **no** current resource (`details` is `{}`). The client must `GET` the reminder, then retry with the current `lock_version`.
+- `complete` takes no `lock_version`.
+
+**Timestamps.** Request fields `scheduled_at` and `snooze_until` are parsed as ISO 8601 date-times.
+- A value **with** an offset (for example `2026-12-01T18:00:00+01:00`) is converted to UTC.
+- A value **without** an explicit UTC offset is **rejected** with `422 validation_failed` under `details.scheduled_at` (create and update) or `details.snooze_until` (snooze). This includes minute-only values such as `2026-12-01T18:00`. Accepted offsets are `Z`, `+HH:MM` and `-HH:MM`. Nothing is changed when a request is rejected.
+- Responses return every timestamp as UTC, ISO 8601, with microseconds and a `Z` suffix.
+- Reminders store no timezone. The user's `timezone` is available from `GET /api/v1/me`. Local-time reminders are not supported by the MVP.
+- "Future" is checked against the server clock at the time of the request.
+
+**Snooze rules.** `snooze_until` is set only by `POST /snooze`.
+- It sets `snooze_until` and increments `lock_version`. No other field changes, and the reminder stays `active`.
+- The value does **not expire**. After its time passes, the stored value remains, the status stays `active`, and no endpoint acts on it. The MVP does not schedule notifications from it.
+- No endpoint clears `snooze_until`. `PATCH` rejects it as an unknown field. A new snooze overwrites the value.
+
+### MVP endpoints
+
+| Method and path | Request | Success | Other responses |
+|---|---|---|---|
+| `POST /api/v1/reminders` | `task`, `trigger_type`, optional `notes`, `scheduled_at` (time), `place_categories` (location), `radius_m` | `201 {"reminder"}` | `401`; `422` (validation or unknown field) |
+| `GET /api/v1/reminders` | Optional query `status=active\|completed\|cancelled` | `200 {"reminders": [...]}`, newest first, deleted excluded | `401`; `422` (unsupported `status`) |
+| `GET /api/v1/reminders/{id}` | none | `200 {"reminder"}` | `401`; `404` |
+| `PATCH /api/v1/reminders/{id}` | `lock_version` plus any of `task`, `notes`, `trigger_type`, `scheduled_at`, `place_categories`, `radius_m`, `status` (`active` or `cancelled`) | `200 {"reminder"}` | `401`; `404`; `409` (stale, or completed reminder); `422` |
+| `POST /api/v1/reminders/{id}/complete` | none (no body) | `200 {"reminder"}` | `401`; `404`; `409` (cancelled reminder) |
+| `POST /api/v1/reminders/{id}/snooze` | `snooze_until` (future), `lock_version` | `200 {"reminder"}` | `401`; `404`; `409` (stale, or not active); `422` |
+| `DELETE /api/v1/reminders/{id}?lock_version=N` | Query `lock_version` only (a JSON body is ignored) | `204`, no body | `401`; `404`; `409` (stale); `422` (missing `lock_version`) |
+| `POST /api/v1/reminders/interpret` | `text` (required, at most 500 graphemes), optional `timezone` (IANA; defaults to the user profile time zone) | `200 {"interpretation"}` (see below; **never creates a reminder**) | `401`; `422` (missing or invalid `text` or `timezone`, unknown field); `429` (more than 20 interpretation requests per user per hour; `Retry-After` in seconds); `503` (`service_unavailable`: provider timeout, authentication or rate-limit failure, or output that fails validation) |
+
+**Delete semantics.** `DELETE` is a soft delete. It sets `deleted_at`, increments `lock_version`, and keeps the row. Afterwards `GET`, `PATCH`, `complete`, `snooze` and a repeated `DELETE` all return `404`. Deleted reminders never appear in lists.
+
+**Create is not idempotent.** A retried `POST` after a lost response creates a second reminder. No `Idempotency-Key` is implemented.
+
+**List is not paginated.** The response contains every non-deleted reminder for the caller.
+
+**Error codes used by these endpoints:** `unauthorized` (401), `not_found` (404), `validation_failed` (422), `conflict` (409). `details` is `{}` for `not_found`, `conflict` and `unauthorized`. For `validation_failed`, it maps field names to messages and never echoes submitted values.
+
+**Example: create a location reminder.**
+```http
+POST /api/v1/reminders
+Authorization: Bearer <session_token>
+X-Device-Id: <device id>
+Content-Type: application/json
+
+{"task": "Buy milk", "trigger_type": "location", "place_categories": ["grocery_store"], "radius_m": 200}
+```
+```json
+{"reminder": {"id": "…", "task": "Buy milk", "notes": null, "trigger_type": "location", "scheduled_at": null, "place_categories": ["grocery_store"], "radius_m": 200, "status": "active", "snooze_until": null, "completed_at": null, "lock_version": 1, "inserted_at": "…Z", "updated_at": "…Z"}}
+```
+
+### AI interpretation: `POST /api/v1/reminders/interpret` (Milestone 1, implemented, no persistence)
+
+Turns free text into a reminder configuration with Gemini. The model output is validated on the backend against a fixed contract, and the endpoint returns only that validated result. Nothing is stored, so a client must call `POST /api/v1/reminders` to create a reminder. Interpretation must not create one, and nothing creates one automatically in this milestone.
+
+**Approved decision (2026-12).** This endpoint is **stateless**. It returns a validated interpretation and stores nothing. The earlier persisted-proposal design for `POST /reminders/interpret` (the Module 2 section below, `{interpretation_id, proposal}` with `interpretation_logs`) is **superseded** for this path and is not implemented. Persisted proposals and a confirmation step are not part of the current plan. Module 2 may revisit them only under a new decision.
+
+**Client flow (automatic creation, no review step by default).**
+1. The client sends the user's text and timezone to `POST /api/v1/reminders/interpret`.
+2. `status` `ready`: the client passes the returned fields to the existing `POST /api/v1/reminders` (`task`, `trigger_type`, `scheduled_at` or `place_categories`, `radius_m`). Creation is a separate, explicit call, so the server never creates a reminder from interpretation alone.
+3. `status` `needs_clarification`: the mobile app shows `clarification_question`, collects the answer, and calls interpret again with the original text plus the answer (for example `"Call the bank. Tomorrow at 10 AM."`). The server keeps no conversation state.
+4. A `429` or `503` is shown to the user. The client must not create a fallback reminder.
+
+**Limits.** Each authenticated user may make 20 interpretation requests per hour. Requests beyond that return `429 rate_limited` with `Retry-After`. The limiter is in memory and per server node, so counts reset on restart and are not shared between instances. Reminder CRUD endpoints are not limited by this.
+
+- `status` `ready`: `task`, `trigger_type` and its fields are set. `time` has `scheduled_at` (UTC, `Z`, in the future) and `place_categories` `[]`. `location` has one or more `place_categories` from the allowlist, `scheduled_at` `null` and `radius_m` (default 200).
+- A time reminder is `ready` only with a complete `scheduled_at`: a date, a time, and an explicit offset, in the future. A request with only a date or only a time is `needs_clarification` and asks only for the missing part (for example "Which day should I remind you at 5 PM?" or "What time tomorrow?"). A time that has already passed is also a clarification ("That time has already passed..."), not a `503`. The internal `missing` list (`date`, `time`) is not part of the response.
+- `status` `needs_clarification`: `clarification_question` holds one question. Other fields are `null` unless they were determined with confidence.
+- Relative dates use the request time zone, never UTC. Unknown fields and values outside the contract are rejected or refused, and any failure is reported as `503`, never as a fallback reminder.
+- Failures return one generic `503 service_unavailable` with `details` `{}`, whether the cause is a timeout, a provider rejection, rate limiting, malformed output or output that fails validation. The client may retry.
+
+**Example.**
+```json
+{"text": "Buy a phone charger", "timezone": "Europe/Berlin"}
+```
+```json
+{"interpretation": {"status": "ready", "task": "Buy a phone charger", "trigger_type": "location", "scheduled_at": null, "place_categories": ["electronics_store"], "radius_m": 200, "clarification_question": null}}
+```
+
+### Module 2 reminder design (approved, deferred, not implemented in the MVP)
+
+Everything in this subsection is the approved Module 2 design. It is **deferred and not implemented in the MVP**. Its requirements stay in force for the future module, and the MVP endpoints above do not satisfy them. The MVP does not implement `reminder_category`, `schedule`, `Idempotency-Key`, cursor pagination, the `scope` and `status` filters, household scope, `change_seq` or sync.
+
+### Resource (Module 2 design: approved, deferred, not implemented in the MVP)
 ```json
 {
   "id": "uuid", "owner_user_id": "uuid",
@@ -109,7 +240,7 @@ Device responses never include `user_id`, `push_token` or internal authenticatio
 | Method | Path | Notes |
 |---|---|---|
 | POST | `/reminders/drafts` | `{id, raw_text, timezone, local_now, locale}` → **`202`** `{reminder}` with `interpretation_status: pending`; Oban job enqueued; result via channel `interpretation_ready` and sync |
-| POST | `/reminders/interpret` | **synchronous** variant (same pipeline) → `200 {interpretation_id, proposal}` · `503 provider_unavailable` (breaker open/timeout). Creates nothing. |
+| POST | `/reminders/interpret` | **SUPERSEDED (2026-12).** Replaced by the stateless `POST /api/v1/reminders/interpret` in section 4 (AI interpretation). Not implemented as described here. |
 | POST | `/reminders/:id/confirm` | `{overrides?}` → activates a draft (validated again server-side) |
 | PUT | `/reminders/:id` | Module 2: create-or-replace by client ID (manual entry). Create → `201 {"reminder": …}`. Identical content with no `lock_version` → `200`, no change. Changed content requires a matching `lock_version` → `200 {"reminder": …}`; missing → `422`; stale → `409` with `details.reminder`. No `Idempotency-Key`. Foreign or deleted → `404 not_found`. |
 | PATCH | `/reminders/:id` | Module 2: body `{lock_version, …}` with any of `task`, `notes`, `reminder_category`, `trigger_kind`, `schedule`. Unknown keys → `422 validation_failed`. Changed → `200 {"reminder": …}`; unchanged → `200`, no change. Stale → `409` with `details.reminder`. Foreign or deleted → `404`. |
@@ -119,7 +250,7 @@ Device responses never include `user_id`, `push_token` or internal authenticatio
 | POST | `/reminders/:id/complete` | Module 2: owner only (household members and assignments are Module 6). `Idempotency-Key` required (missing → `400 bad_request`). Success → `200 {"reminder": …}`. Completing an already-completed reminder → `200` with the current resource and no mutation or sequence allocation. Deleted, foreign or absent → `404 not_found`. Lock or idempotency conflicts → `409 request_in_progress`. |
 | POST | `/reminders/:id/snooze` | Module 2: owner only. Body `{until, lock_version}`; `until` ISO 8601 with timezone offset; past timestamp → `422`; missing `lock_version` → `422`; stale → `409` with `details.reminder`; completed reminder → `409 conflict`. Success → `200 {"reminder": …}`. No `Idempotency-Key`; after a lost response the client refetches with `GET` and retries with the current `lock_version`. Deleted, foreign or absent → `404`. |
 
-### Module 2 reminder contract (approved)
+### Module 2 reminder contract (approved, deferred: not implemented in the MVP)
 
 - **Fields:** `task` at most 100 graphemes; `notes` at most 500 graphemes. Both reject C0 and C1 control characters except tab and newline. Validated in the application; database columns are `text`.
 - **Categories:** `reminder_category` is one of `shopping`, `errand`, `health`, `work`, `home`, `finance`, `personal`. The database column is `reminder_category_id`; the API field name is `reminder_category`.

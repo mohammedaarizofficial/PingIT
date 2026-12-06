@@ -127,8 +127,21 @@ defmodule PingitServerWeb.Plugs.AuthenticateTest do
   test "revoked device" do
     %{token: token, device: device} = create_session()
 
+    # A valid revoked tombstone: every scrubbed field is cleared with revoked_at, as
+    # devices_tombstone_scrub_check requires. Setting revoked_at alone would be rejected.
     Repo.update_all(from(d in Device, where: d.id == ^device.id),
-      set: [revoked_at: DateTime.utc_now()]
+      set: [
+        revoked_at: DateTime.utc_now(),
+        app_version: nil,
+        os_version: nil,
+        model: nil,
+        push_token: nil,
+        last_seen_at: nil,
+        last_planner_run_at: nil,
+        capabilities: %{},
+        planned_region_count: 0,
+        updated_at: nil
+      ]
     )
 
     assert_generic_401(build_conn() |> bearer(token) |> call())

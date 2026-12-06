@@ -18,6 +18,7 @@ defmodule PingitServer.Accounts.UserToken do
   schema "user_tokens" do
     belongs_to :user, PingitServer.Accounts.User
     belongs_to :device, PingitServer.Devices.Device
+    belongs_to :ownership, PingitServer.Devices.DeviceOwnership
 
     field :context, :string
     field :token_hash, :binary, redact: true
@@ -40,6 +41,7 @@ defmodule PingitServer.Accounts.UserToken do
     |> cast(attrs, [
       :user_id,
       :device_id,
+      :ownership_id,
       :context,
       :token_hash,
       :sent_to,
@@ -53,7 +55,7 @@ defmodule PingitServer.Accounts.UserToken do
     |> check_constraint(:token_hash, name: :user_tokens_token_hash_length_check)
     |> unique_constraint(:token_hash, name: :user_tokens_token_hash_index)
     |> foreign_key_constraint(:user_id)
-    |> foreign_key_constraint(:device_id)
-    |> foreign_key_constraint(:device_id, name: :user_tokens_device_owner_fkey)
+    |> foreign_key_constraint(:ownership_id, name: :user_tokens_ownership_fkey)
+    |> check_constraint(:ownership_id, name: :user_tokens_session_ownership_check)
   end
 end

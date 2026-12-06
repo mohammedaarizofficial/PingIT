@@ -23,6 +23,18 @@ end
 config :pingit_server, PingitServerWeb.Endpoint,
   http: [port: String.to_integer(System.get_env("PORT", "4000"))]
 
+# AI interpretation (Milestone 1). The key is a server-only secret: set it in the environment or
+# the root .env (git-ignored). It is never logged, returned or sent to clients.
+if config_env() != :test do
+  config :pingit_server, :gemini, api_key: System.get_env("GEMINI_API_KEY")
+
+  # The default model is set once, in config/config.exs. GEMINI_MODEL overrides it only when set.
+  case String.trim(System.get_env("GEMINI_MODEL", "")) do
+    "" -> :ok
+    model -> config :pingit_server, :gemini, model: model
+  end
+end
+
 if config_env() == :dev do
   # Opt-in LAN access for physical-device testing: PHX_BIND_IP=0.0.0.0
   # Without this variable, the address set in config/dev.exs applies.
@@ -64,9 +76,30 @@ if config_env() in [:dev, :test] do
 
   database =
     if config_env() == :test do
-      # MIX_TEST_PARTITION supports test partitioning in CI.
-      System.get_env("POSTGRES_TEST_DB", "pingit_test") <>
-        System.get_env("MIX_TEST_PARTITION", "")
+      # Test runs never fall back to a default database. POSTGRES_TEST_DB must be set explicitly
+      # to a name ending in _test. This check runs at config load, before the test alias runs any
+      # migration or the concurrency suite truncates anything. MIX_TEST_PARTITION is appended.
+      test_db = System.get_env("POSTGRES_TEST_DB")
+      partition = System.get_env("MIX_TEST_PARTITION", "")
+
+      unless is_binary(test_db) and Regex.match?(~r/\A[a-z0-9_]+_test\z/, test_db) do
+        raise """
+        POSTGRES_TEST_DB is required for test runs and must be a database name ending in _test
+        (for example pingit_ownership_mvp_test). It is not defaulted, so tests cannot run against
+        an unintended database by accident.
+        """
+      end
+
+      # pingit_test is the protected database and is refused even when named explicitly, both as
+      # the configured name and as the final name after the partition suffix.
+      if test_db == "pingit_test" or test_db <> partition == "pingit_test" do
+        raise """
+        POSTGRES_TEST_DB must not be pingit_test. Use a disposable database created for testing,
+        for example pingit_ownership_mvp_test. That database must be created separately.
+        """
+      end
+
+      test_db <> partition
     else
       System.get_env("POSTGRES_DB", "pingit_dev")
     end

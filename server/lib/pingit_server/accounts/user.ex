@@ -32,7 +32,10 @@ defmodule PingitServer.Accounts.User do
     field :locale, :string, default: "en"
     field :settings, :map, default: %{}
 
-    belongs_to :reminder_device, PingitServer.Devices.Device
+    # The single stored designation is the ownership row (M7b). The reminder device is derived from
+    # it: `reminder_device` is read-only and is never written through this schema.
+    belongs_to :reminder_ownership, PingitServer.Devices.DeviceOwnership
+    has_one :reminder_device, through: [:reminder_ownership, :device]
 
     timestamps()
   end
@@ -87,7 +90,8 @@ defmodule PingitServer.Accounts.User do
     :user_id,
     :hashed_password,
     :confirmed_at,
-    :reminder_device_id
+    :reminder_device_id,
+    :reminder_ownership_id
   ]
 
   @doc """
@@ -146,12 +150,11 @@ defmodule PingitServer.Accounts.User do
       :timezone,
       :locale,
       :settings,
-      :reminder_device_id
+      :reminder_ownership_id
     ])
     |> validate_required([:email, :hashed_password, :display_name, :timezone])
     |> unique_constraint(:email, name: :users_email_index)
-    |> foreign_key_constraint(:reminder_device_id)
-    |> foreign_key_constraint(:reminder_device_id, name: :users_reminder_device_owner_fkey)
+    |> foreign_key_constraint(:reminder_ownership_id, name: :users_reminder_ownership_fkey)
   end
 
   defp validate_email(changeset) do

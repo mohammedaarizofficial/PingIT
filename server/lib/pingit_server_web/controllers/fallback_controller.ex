@@ -16,8 +16,17 @@ defmodule PingitServerWeb.FallbackController do
 
   def call(conn, {:error, :device_unavailable}), do: send_error(conn, 422, %{})
 
+  # AI interpretation: every provider-side failure (timeout, auth, rate limit, malformed or
+  # invalid output) is one generic, retryable service condition. No fallback reminder is created.
+  def call(conn, {:error, :interpretation_unavailable}), do: send_error(conn, 503, %{})
+
   # Device management (M1-F S7): foreign, missing, revoked and malformed ids share one body.
   def call(conn, {:error, :not_found}), do: send_error(conn, 404, %{})
+
+  # Reminders: a stale lock_version, or an action the reminder's state does not allow (409).
+  def call(conn, {:error, reason}) when reason in [:stale, :conflict] do
+    send_error(conn, 409, %{})
+  end
 
   # Password reset: one generic message for every unusable token (M1-F S4, approved D6).
   def call(conn, {:error, :invalid_token}) do

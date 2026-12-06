@@ -4,7 +4,8 @@ defmodule PingitServer.Devices.Device do
 
   The id is supplied by the client (UUIDv4). Untrusted device input enters only
   through `claim_changeset/2`, which casts the device attributes a client may
-  supply. Ownership (`user_id`) is set by `PingitServer.Devices`, never from params.
+  supply. The device identity has no user column. Ownership is recorded only in
+  `PingitServer.Devices.DeviceOwnership` (M7b removed `devices.user_id`).
   """
   use Ecto.Schema
   import Ecto.Changeset
@@ -18,8 +19,6 @@ defmodule PingitServer.Devices.Device do
   @platforms ~w(ios android)
 
   schema "devices" do
-    belongs_to :user, PingitServer.Accounts.User
-
     field :platform, :string
     field :app_version, :string
     field :os_version, :string
@@ -38,7 +37,7 @@ defmodule PingitServer.Devices.Device do
 
   @doc """
   Untrusted device input from a login request. Casts only the device attributes a
-  client may supply. `user_id` is deliberately not castable here.
+  client may supply. Ownership is never castable here.
   """
   def claim_changeset(device, attrs) do
     device
@@ -82,7 +81,6 @@ defmodule PingitServer.Devices.Device do
     device
     |> cast(attrs, [
       :id,
-      :user_id,
       :platform,
       :app_version,
       :os_version,
@@ -94,9 +92,8 @@ defmodule PingitServer.Devices.Device do
       :planned_region_count,
       :revoked_at
     ])
-    |> validate_required([:id, :user_id, :platform, :app_version, :os_version, :model])
+    |> validate_required([:id, :platform, :app_version, :os_version, :model])
     |> check_constraint(:platform, name: :devices_platform_check)
     |> unique_constraint(:push_token, name: :devices_push_token_index)
-    |> foreign_key_constraint(:user_id)
   end
 end

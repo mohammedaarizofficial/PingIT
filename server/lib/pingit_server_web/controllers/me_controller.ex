@@ -7,7 +7,7 @@ defmodule PingitServerWeb.MeController do
   action_fallback PingitServerWeb.FallbackController
 
   def show(conn, _params) do
-    render(conn, :show, user: conn.assigns.current_user)
+    render(conn, :show, user: Accounts.with_reminder_device(conn.assigns.current_user))
   end
 
   @doc """
@@ -16,7 +16,7 @@ defmodule PingitServerWeb.MeController do
   """
   def update(conn, params) do
     case Accounts.update_profile(conn.assigns.current_user, params) do
-      {:ok, user} -> render(conn, :show, user: user)
+      {:ok, user} -> render(conn, :show, user: Accounts.with_reminder_device(user))
       {:error, %Ecto.Changeset{} = changeset} -> {:error, changeset}
     end
   end
@@ -27,7 +27,7 @@ defmodule PingitServerWeb.MeController do
   """
   def reminder_device(conn, params) do
     case Devices.designate_reminder_device(conn.assigns.current_user, params) do
-      {:ok, user} -> render(conn, :show, user: user)
+      {:ok, user} -> render(conn, :show, user: Accounts.with_reminder_device(user))
       {:error, reason} -> {:error, reason}
     end
   end

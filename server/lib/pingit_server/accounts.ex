@@ -14,7 +14,8 @@ defmodule PingitServer.Accounts do
   import Ecto.Changeset, only: [get_change: 2, put_change: 3]
 
   alias PingitServer.Accounts.{Email, Password, Token, User, UserToken}
-  alias PingitServer.Devices.Device
+  alias PingitServer.Devices
+  alias PingitServer.Devices.{Device, DeviceOwnership}
   alias PingitServer.Repo
 
   @session_ttl_seconds 60 * 24 * 60 * 60
@@ -126,7 +127,7 @@ defmodule PingitServer.Accounts do
   defp issue_authenticated_session(user_id, snapshot, device_id, raw, now, expires_at) do
     case lock_user_row(user_id) do
       {^user_id, current} when is_binary(current) ->
-        if :crypto.hash_equals(current, snapshot) do
+        if same_snapshot?(current, snapshot) do
           issue_locked_session(user_id, device_id, raw, now, expires_at)
         else
           Repo.rollback(:invalid_credentials)
@@ -137,14 +138,74 @@ defmodule PingitServer.Accounts do
     end
   end
 
+  # Constant-time comparison of the stored hash with the snapshot. `:crypto.hash_equals/2` raises
+  # on inputs of different sizes, so a size mismatch is treated as a stale snapshot.
+  defp same_snapshot?(current, snapshot)
+       when is_binary(current) and is_binary(snapshot) and
+              byte_size(current) == byte_size(snapshot),
+       do: :crypto.hash_equals(current, snapshot)
+
+  defp same_snapshot?(_current, _snapshot), do: false
+
   defp issue_locked_session(user_id, device_id, raw, now, expires_at) do
-    case lock_active_device(device_id, user_id) do
+    case Devices.lock_device_for_user(user_id, device_id) do
       nil ->
         Repo.rollback(:device_unavailable)
 
       %Device{id: locked_id} ->
+        ownership =
+          Devices.active_ownership_locked(locked_id) || Repo.rollback(:device_unavailable)
+
         revoke_device_sessions(locked_id, user_id, now)
-        insert_session(user_id, locked_id, raw, now, expires_at)
+        insert_session(user_id, locked_id, ownership.id, raw, now, expires_at)
+    end
+  end
+
+  @doc """
+  Claims the device and issues a session in one transaction (device ownership MVP). Used by the
+  login endpoint, so a failure leaves neither a new ownership nor a session behind.
+
+  `device_attrs` is validated before the transaction. Inside it, the user row is locked and the
+  password snapshot re-checked, then the device is claimed (reusing the caller's active ownership,
+  or creating one), older sessions of that ownership are revoked, and a new session is inserted.
+
+  Returns `{:ok, %{token: String.t(), expires_at: DateTime.t()}}`, `{:error, changeset}` for
+  invalid device attributes, `{:error, :device_unavailable}` for an active device owned by another
+  account, a revoked device, or a platform mismatch, or `{:error, :invalid_credentials}` for a
+  stale authentication snapshot.
+  """
+  @spec login_session(User.t(), map()) ::
+          {:ok, %{token: String.t(), expires_at: DateTime.t()}}
+          | {:error, Ecto.Changeset.t() | :device_unavailable | :invalid_credentials}
+  def login_session(%User{id: user_id, hashed_password: snapshot}, device_attrs)
+      when is_binary(snapshot) and is_map(device_attrs) do
+    raw = Token.generate()
+    now = utc_now()
+    expires_at = DateTime.add(now, @session_ttl_seconds, :second)
+    changeset = Devices.build_claim_changeset(user_id, device_attrs, now)
+
+    if changeset.valid? do
+      Repo.transaction(fn -> login_locked(user_id, snapshot, changeset, raw, now, expires_at) end)
+      |> case do
+        {:ok, _token} -> {:ok, %{token: Token.encode(raw), expires_at: expires_at}}
+        {:error, reason} -> {:error, reason}
+      end
+    else
+      {:error, changeset}
+    end
+  end
+
+  def login_session(_user, _device_attrs), do: {:error, :device_unavailable}
+
+  # Runs inside the login transaction: user row lock, snapshot check, device claim, session insert.
+  defp login_locked(user_id, snapshot, changeset, raw, now, expires_at) do
+    with {^user_id, current} when is_binary(current) <- lock_user_row(user_id),
+         true <- same_snapshot?(current, snapshot) || Repo.rollback(:invalid_credentials) do
+      {device, ownership} = Devices.claim_locked(user_id, changeset, now)
+      revoke_device_sessions(device.id, user_id, now)
+      insert_session(user_id, device.id, ownership.id, raw, now, expires_at)
+    else
+      _stale -> Repo.rollback(:invalid_credentials)
     end
   end
 
@@ -399,16 +460,29 @@ defmodule PingitServer.Accounts do
   def verify_session(_), do: {:error, :unauthorized}
 
   @doc """
-  Revokes the session token (section 5.3). Only the caller's current token is revoked.
-  Other devices stay signed in.
+  Ends the session that `encoded` presents (section 5.3), idempotently and safely. Only the
+  caller's presented token is affected. Other devices stay signed in.
 
-  Returns `{:error, :unauthorized}` for an unknown, malformed, expired, or already
-  revoked token. A repeated call therefore fails.
+  The token is resolved by its hash, including expired and revoked rows. Only `session` tokens
+  count. For a token row that exists:
+
+    * `{:ok, :revoked}`: the session was live, or it was expired or revoked while its ownership
+      was still active and no live session references that ownership. The ownership is released
+      (reason `logout`), and the sessions of that ownership are revoked.
+    * `{:ok, :already_ended}`: the ownership was already released (logout or revocation). Nothing
+      else changes, and the presented row is revoked if it is still open. A retry therefore
+      succeeds without releasing anything new.
+    * `{:error, :unauthorized}`: an unknown, malformed or non-session token. Also an expired or
+      revoked token whose ownership is still active while a live session references that
+      ownership (a superseded token). In that case nothing changes.
+
+  The release is scoped to the user, device and ownership of the token row. It never uses the
+  `X-Device-Id` header, and it never reactivates or reclaims a revoked device.
   """
-  @spec revoke_session(term()) :: {:ok, :revoked} | {:error, :unauthorized}
+  @spec revoke_session(term()) :: {:ok, :revoked | :already_ended} | {:error, :unauthorized}
   def revoke_session(encoded) when is_binary(encoded) do
     case Token.decode(encoded) do
-      {:ok, raw} -> revoke_active_session(raw)
+      {:ok, raw} -> end_presented_session(raw)
       :error -> {:error, :unauthorized}
     end
   end
@@ -427,6 +501,14 @@ defmodule PingitServer.Accounts do
     |> Repo.update()
   end
 
+  @doc """
+  Preloads `reminder_device`, the device derived from the user's reminder ownership (M7b), for
+  rendering the public user representation. Read-only: it never writes. Call it at the point
+  where a user is rendered, not per list item, so it costs one query per response.
+  """
+  @spec with_reminder_device(User.t()) :: User.t()
+  def with_reminder_device(%User{} = user), do: Repo.preload(user, :reminder_device)
+
   defp insert_hashed_user(changeset) do
     hashed = Password.hash(get_change(changeset, :password))
 
@@ -442,14 +524,6 @@ defmodule PingitServer.Accounts do
     if email_taken?(failed), do: {:ok, :accepted}, else: {:error, failed}
   end
 
-  defp lock_active_device(device_id, user_id) do
-    from(d in Device,
-      where: d.id == ^device_id and d.user_id == ^user_id and is_nil(d.revoked_at),
-      lock: "FOR UPDATE"
-    )
-    |> Repo.one()
-  end
-
   defp revoke_device_sessions(device_id, user_id, now) do
     from(t in UserToken,
       where:
@@ -459,17 +533,24 @@ defmodule PingitServer.Accounts do
     |> Repo.update_all(set: [revoked_at: now])
   end
 
-  defp insert_session(user_id, device_id, raw, now, expires_at) do
+  # A failed insert (for example the legacy (user_id, device_id) key of another account's device)
+  # rolls back the enclosing transaction with the generic :device_unavailable.
+  defp insert_session(user_id, device_id, ownership_id, raw, now, expires_at) do
     %UserToken{}
     |> UserToken.server_changeset(%{
       user_id: user_id,
       device_id: device_id,
+      ownership_id: ownership_id,
       context: "session",
       token_hash: Token.hash(raw),
       expires_at: expires_at,
       last_used_at: now
     })
-    |> Repo.insert!()
+    |> Repo.insert()
+    |> case do
+      {:ok, token} -> token
+      {:error, _changeset} -> Repo.rollback(:device_unavailable)
+    end
   end
 
   defp find_active_session(raw) do
@@ -480,11 +561,13 @@ defmodule PingitServer.Accounts do
       from t in UserToken,
         join: u in User,
         on: u.id == t.user_id,
+        join: o in DeviceOwnership,
+        on: o.id == t.ownership_id,
         join: d in Device,
         on: d.id == t.device_id,
         where:
           t.token_hash == ^hash and t.context == "session" and is_nil(t.revoked_at) and
-            t.expires_at > ^now and is_nil(d.revoked_at),
+            t.expires_at > ^now and is_nil(o.released_at) and is_nil(d.revoked_at),
         select: {t, u}
 
     case Repo.one(query) do
@@ -493,20 +576,113 @@ defmodule PingitServer.Accounts do
     end
   end
 
-  defp revoke_active_session(raw) do
-    now = utc_now()
+  # Recoverable logout (approved rule). The token row is resolved first, unlocked, only to learn its
+  # user, device and ownership. Everything that decides the outcome is then re-read under locks.
+  defp end_presented_session(raw) do
     hash = Token.hash(raw)
 
-    query =
-      from t in UserToken,
-        where:
-          t.token_hash == ^hash and t.context == "session" and is_nil(t.revoked_at) and
-            t.expires_at > ^now
+    # A row missing its user, device or ownership cannot be ended safely. Refuse it, rather than
+    # passing NULL into a comparison. The composite keys and check constraints already forbid this.
+    case session_row(hash) do
+      %{user_id: user_id, device_id: device_id, ownership_id: ownership_id} = row
+      when not is_nil(user_id) and not is_nil(device_id) and not is_nil(ownership_id) ->
+        Repo.transaction(fn -> end_locked(row, hash, utc_now()) end)
 
-    case Repo.update_all(query, set: [revoked_at: now]) do
-      {1, _} -> {:ok, :revoked}
-      {0, _} -> {:error, :unauthorized}
+      _missing_or_none ->
+        {:error, :unauthorized}
     end
+  end
+
+  defp session_row(hash) do
+    from(t in UserToken,
+      where: t.token_hash == ^hash and t.context == "session",
+      select: %{user_id: t.user_id, device_id: t.device_id, ownership_id: t.ownership_id}
+    )
+    |> Repo.one()
+  end
+
+  # Lock order: user row, device row, ownership row, then the token row, the same as every other
+  # session path. A login on the same account takes the user row first, so it cannot interleave
+  # with this transaction. A concurrent logout of the same token waits here, then sees the release.
+  defp end_locked(
+         %{user_id: user_id, device_id: device_id, ownership_id: ownership_id},
+         hash,
+         now
+       ) do
+    _user = lock_user_row(user_id) || Repo.rollback(:unauthorized)
+
+    _device =
+      Repo.one(from(d in Device, where: d.id == ^device_id, lock: "FOR UPDATE")) ||
+        Repo.rollback(:unauthorized)
+
+    ownership =
+      Repo.one(from(o in DeviceOwnership, where: o.id == ^ownership_id, lock: "FOR UPDATE")) ||
+        Repo.rollback(:unauthorized)
+
+    token = lock_session_row(hash) || Repo.rollback(:unauthorized)
+
+    # The token row, its ownership and the device must describe one relationship. The composite
+    # foreign key guarantees this; checking it again is a cheap defence against drift.
+    unless ownership.user_id == user_id and ownership.device_id == device_id and
+             token.ownership_id == ownership_id,
+           do: Repo.rollback(:unauthorized)
+
+    cond do
+      # The ownership already ended (logout or revocation). Nothing is released, and no other
+      # session or device is touched. Close the presented row if it is still open.
+      not is_nil(ownership.released_at) ->
+        close_token_row(token, now)
+        :already_ended
+
+      # A live presented session on an active ownership: the ordinary logout.
+      token_live?(token, now) ->
+        release_ownership(user_id, device_id, now)
+
+      # Expired or revoked, with an active ownership that a live session still references. That
+      # session belongs to the current login, so this superseded token must not end it.
+      live_session_on_ownership?(ownership.id, now) ->
+        Repo.rollback(:unauthorized)
+
+      # Expired or revoked, with an orphaned active ownership: release it so the device is free.
+      true ->
+        release_ownership(user_id, device_id, now)
+    end
+  end
+
+  defp release_ownership(user_id, device_id, now) do
+    case Devices.release_locked(user_id, device_id, "logout", now) do
+      :released -> :revoked
+      :none -> Repo.rollback(:unauthorized)
+    end
+  end
+
+  defp lock_session_row(hash) do
+    from(t in UserToken,
+      where: t.token_hash == ^hash and t.context == "session",
+      lock: "FOR UPDATE"
+    )
+    |> Repo.one()
+  end
+
+  defp token_live?(%UserToken{revoked_at: nil, expires_at: expires_at}, now),
+    do: DateTime.compare(expires_at, now) == :gt
+
+  defp token_live?(_token, _now), do: false
+
+  defp close_token_row(%UserToken{id: id, revoked_at: nil}, now) do
+    from(t in UserToken, where: t.id == ^id)
+    |> Repo.update_all(set: [revoked_at: now])
+  end
+
+  defp close_token_row(_token, _now), do: :ok
+
+  defp live_session_on_ownership?(ownership_id, now) do
+    from(t in UserToken,
+      where:
+        t.ownership_id == ^ownership_id and t.context == "session" and is_nil(t.revoked_at) and
+          t.expires_at > ^now
+    )
+    |> Repo.exists?()
   end
 
   defp maybe_renew(%UserToken{id: id} = token, now) do

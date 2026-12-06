@@ -44,6 +44,14 @@ config :argon2_elixir,
   m_cost: 3,
   parallelism: 1
 
+# AI interpretation: tests never call Gemini. The default provider is a fake that returns what a
+# test sets. The Gemini adapter itself is tested through Req.Test, so no request leaves the process.
+config :pingit_server, :interpretation_provider, PingitServer.Interpretation.FakeProvider
+
+config :pingit_server, :gemini,
+  api_key: "test-key-not-a-real-credential",
+  req_options: [plug: {Req.Test, PingitServer.Interpretation.Gemini}]
+
 # High limits so ConnCase tests sharing 127.0.0.1 never trip the limiter.
 # Rate-limit tests override these with Application.put_env.
 config :pingit_server, PingitServer.Infra.RateLimiter,
@@ -52,7 +60,9 @@ config :pingit_server, PingitServer.Infra.RateLimiter,
   register_ip: [capacity: 1_000_000, period_s: 3600],
   forgot_ip: [capacity: 1_000_000, period_s: 3600],
   forgot_email: [capacity: 1_000_000, period_s: 3600],
-  reset_ip: [capacity: 1_000_000, period_s: 900]
+  reset_ip: [capacity: 1_000_000, period_s: 900],
+  logout_ip: [capacity: 1_000_000, period_s: 900],
+  interpret_user: [capacity: 1_000_000, period_s: 3600]
 
 # Print only warnings and errors during test
 config :logger, level: :warning

@@ -86,7 +86,6 @@ defmodule PingitServer.DevicesManagementTest do
       assert updated.os_version == "18.0"
       assert updated.model == "iPad"
       assert updated.platform == before.platform
-      assert updated.user_id == before.user_id
       assert updated.last_seen_at == before.last_seen_at
       assert updated.revoked_at == nil
     end
@@ -191,7 +190,7 @@ defmodule PingitServer.DevicesManagementTest do
       assert {:ok, _} = Devices.designate_reminder_device(a.user, %{"device_id" => a.device.id})
 
       assert {:ok, :revoked} = Devices.revoke_device(a.user, a.device.id)
-      assert Repo.get!(User, a.user.id).reminder_device_id == nil
+      assert reminder_device_id(a.user.id) == nil
     end
 
     test "keeps the designation when it points at a different device" do
@@ -200,7 +199,7 @@ defmodule PingitServer.DevicesManagementTest do
       assert {:ok, _} = Devices.designate_reminder_device(a.user, %{"device_id" => b.device.id})
 
       assert {:ok, :revoked} = Devices.revoke_device(a.user, a.device.id)
-      assert Repo.get!(User, a.user.id).reminder_device_id == b.device.id
+      assert reminder_device_id(a.user.id) == b.device.id
     end
 
     test "a second revocation, a foreign id and a malformed id return not_found and change nothing" do
@@ -216,17 +215,82 @@ defmodule PingitServer.DevicesManagementTest do
       assert reloaded_device(other.device.id) == foreign_before
       assert {:ok, _} = Accounts.verify_session(other.token)
     end
+
+    test "permanent revocation scrubs every tombstone field and keeps id, platform and inserted_at" do
+      a = create_session()
+
+      Repo.update_all(from(d in Device, where: d.id == ^a.device.id),
+        set: [
+          push_token: "token-#{System.unique_integer([:positive])}",
+          capabilities: %{"planner" => true},
+          last_seen_at: ~U[2026-12-01 10:00:00.000000Z],
+          last_planner_run_at: ~U[2026-12-01 11:00:00.000000Z],
+          planned_region_count: 3
+        ]
+      )
+
+      before = reloaded_device(a.device.id)
+      assert {:ok, :revoked} = Devices.revoke_device(a.user, a.device.id)
+      tombstone = reloaded_device(a.device.id)
+
+      assert tombstone.app_version == nil
+      assert tombstone.os_version == nil
+      assert tombstone.model == nil
+      assert tombstone.push_token == nil
+      assert tombstone.capabilities == %{}
+      assert tombstone.last_seen_at == nil
+      assert tombstone.last_planner_run_at == nil
+      assert tombstone.planned_region_count == 0
+      assert tombstone.updated_at == nil
+
+      assert %DateTime{} = tombstone.revoked_at
+      assert tombstone.id == before.id
+      assert tombstone.platform == before.platform
+      assert tombstone.inserted_at == before.inserted_at
+    end
+
+    test "a tombstone cannot be claimed again by its former owner or by any other account" do
+      a = create_session()
+      other = create_user()
+      params = device_params(%{"id" => a.device.id})
+
+      assert {:ok, :revoked} = Devices.revoke_device(a.user, a.device.id)
+
+      assert Devices.claim_for_user(a.user, params) == {:error, :device_unavailable}
+      assert Devices.claim_for_user(other, params) == {:error, :device_unavailable}
+      assert Accounts.login_session(other, params) == {:error, :device_unavailable}
+
+      assert %Device{revoked_at: %DateTime{}} = reloaded_device(a.device.id)
+    end
+  end
+
+  describe "ordinary logout" do
+    test "releases the ownership but does not tombstone the device" do
+      a = create_session()
+      before = reloaded_device(a.device.id)
+
+      assert {:ok, :revoked} = Accounts.revoke_session(a.token)
+
+      after_logout = reloaded_device(a.device.id)
+      assert after_logout.revoked_at == nil
+      assert after_logout.platform == before.platform
+      assert after_logout.app_version == before.app_version
+      assert after_logout.os_version == before.os_version
+      assert after_logout.model == before.model
+      assert after_logout.inserted_at == before.inserted_at
+      assert Devices.list_active(a.user) == []
+    end
   end
 
   describe "designate_reminder_device/2" do
     test "designates the caller's active device" do
       a = create_session()
 
-      assert {:ok, %User{reminder_device_id: id}} =
+      assert {:ok, %User{} = designated} =
                Devices.designate_reminder_device(a.user, %{"device_id" => a.device.id})
 
-      assert id == a.device.id
-      assert Repo.get!(User, a.user.id).reminder_device_id == a.device.id
+      assert reminder_device_id(designated) == a.device.id
+      assert reminder_device_id(a.user.id) == a.device.id
     end
 
     test "foreign, missing and revoked devices return not_found and change nothing" do
@@ -240,7 +304,7 @@ defmodule PingitServer.DevicesManagementTest do
                  {:error, :not_found}
       end
 
-      assert Repo.get!(User, a.user.id).reminder_device_id == nil
+      assert reminder_device_id(a.user.id) == nil
     end
 
     test "null, missing, malformed and extra keys return a validation error and change nothing" do
@@ -256,7 +320,7 @@ defmodule PingitServer.DevicesManagementTest do
                  Devices.designate_reminder_device(a.user, params)
       end
 
-      assert Repo.get!(User, a.user.id).reminder_device_id == nil
+      assert reminder_device_id(a.user.id) == nil
     end
   end
 end

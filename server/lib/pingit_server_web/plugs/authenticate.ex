@@ -17,10 +17,21 @@ defmodule PingitServerWeb.Plugs.Authenticate do
 
   def init(opts), do: opts
 
+  @doc """
+  The single bearer token the request presents, or `:error`. Only the header is parsed here, not
+  verified. Logout uses it directly, because it must also end an expired or revoked session.
+  """
+  @spec bearer_token(Plug.Conn.t()) :: {:ok, String.t()} | :error
+  def bearer_token(conn) do
+    case get_req_header(conn, "authorization") do
+      [header] -> parse_bearer(header)
+      _ -> :error
+    end
+  end
+
   @spec call(Plug.Conn.t(), term()) :: Plug.Conn.t()
   def call(conn, _opts) do
-    with [header] <- get_req_header(conn, "authorization"),
-         {:ok, token} <- parse_bearer(header),
+    with {:ok, token} <- bearer_token(conn),
          {:ok, %{user: user, token: session}} <- Accounts.verify_session(token) do
       conn
       |> assign(:current_user, user)

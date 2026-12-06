@@ -1,10 +1,10 @@
 # Module 1 — Authentication: approved plan
 
-Follows `docs/module-template.md`. **Status: In progress. M1-B1 implemented, independently reviewed, committed and pushed as `4c581cf` (branch `feature/module-1-backend-b1`). M1-B2 (database layer) implemented, accepted by the owner, committed as `201dc64` and present on origin. M1-C0 (CI-1 Credo) and M1-C1 (contexts, tokens, sessions) committed as `93c9a64` and present on origin; M1-C2 (HTTP authentication endpoints) committed locally as `c45e6a6`, not pushed. M1-C4, M1-C5, M1-C6 and M1-D/E not started. M1-F: S0 documentation reconciled 2026-11-29 (sections 3, 5.5, 8, 11, 12, 16.1, 17 F and 20); M1-F implementation not started. See `docs/module-1-record.md`.** Decisions below were approved on 2026-11-27. This file records decisions and the implementation sequence. Nothing here is implemented, tested or verified yet.
+Follows `docs/module-template.md`. **Status (reconciled 2026-12-05): backend implementation for M1-B1 through M1-F S7 is committed on `feature/module-1-backend-b1`; HEAD is `fe91792`. Module 1 is NOT closed.** Commits: M1-B1 `4c581cf`, M1-B2 `201dc64`, M1-C0/C1 `93c9a64`, M1-C2 `c45e6a6`, M1-C4 `43f6776`, M1-C5 `aaed2b2` (OAS1 and OAS3 only; OAS2 not implemented), M1-C6 `8027d93`, M1-F S0–S4 `db4fb37`, S5 `7606bfe`, S6 `2246c07`, S7 `fe917929fee2bf41f5cd388a9671a506cf1d6918`. On origin at the last fetch: all through `db4fb37` and C2–C6; S5, S6 and S7 are local only. Still outstanding: physical iPhone acceptance (§18 items 9, 10, 12), the mobile part of M1-D/E, CI verification after pushing, the fresh-clone check (E1), S7 owner acceptance, and the Module 1 completion review (G). Decisions approved 2026-11-27. See `docs/module-1-record.md`.** Decisions below were approved on 2026-11-27. This file records decisions and the implementation sequence. Nothing here is implemented, tested or verified yet.
 
 **Task labels.** This document uses canonical labels (M1-B1, M1-B2, M1-C0, M1-C1, M1-C2, M1-C4, M1-C5, M1-C6, M1-F, M1-D/E; carry-over CO1-CO5). Older text below that says "task B", "task C", "task D" and so on is legacy. The legacy-to-canonical mapping, with the approved task order, is in `docs/development-plan.md`, section "Canonical task labels and legacy mapping". Where a legacy label survives in this document, that mapping applies.
 
-**Exposure warning.** The M1-C2 endpoints (register, login, logout, `/me`) must not be treated as safe for public exposure until M1-C4 (rate limiting) is implemented and verified.
+**Exposure warning.** The M1-C2 endpoints (register, login, logout, `/me`) was gated on M1-C4 (rate limiting). M1-C4 is implemented and committed (`43f6776`), and its tests were re-run on 2026-12-05. Public exposure still requires the production decisions listed in `docs/module-1-record.md` (trusted-proxy design, the `force_ssl` and forwarded-header decision, the per-node limiter, and a production mail provider).
 
 Source of truth order: `docs/DEVELOPMENT_ROADMAP.md` (Revision 3), then `docs/development-plan.md` Module 1, then `docs/API_SPEC.md`, `docs/DATABASE_SCHEMA.md` and `docs/ARCHITECTURE.md`. Where the approved decisions below change an earlier document, the affected document has been updated to match.
 
@@ -79,8 +79,15 @@ Base path `/api/v1` (`API_SPEC.md` §1). Error envelope `{ "error": { "code", "m
 - `429 rate_limited`.
 
 ### 5.3 `DELETE /api/v1/auth/session`
-- Auth: bearer. Revokes the caller's current token only. Other devices stay signed in.
-- `204`. A second call with the same token returns `401`.
+- Auth: bearer only (no `X-Device-Id`). Ends the caller's presented session only. Other devices stay signed in.
+- Recoverable logout (approved rule). The token is resolved by its hash, including expired and revoked rows:
+  - Live session on an active ownership: ends the session and releases the ownership. `204`.
+  - Ownership already released (a completed logout, or a revoked device): nothing else changes. `204`, so a retry is idempotent.
+  - Expired or revoked session whose ownership is still active, and no live session references that ownership: releases the ownership and revokes its remaining sessions. `204`.
+  - Expired or revoked session whose ownership is still active, and a live session references it (a superseded token): `401`. Nothing is released or revoked.
+  - Unknown, malformed or non-session token: `401` with the generic body, and no state change.
+- A revoked device stays revoked. Recovery never reclaims it.
+- Rate limiting: `DELETE /api/v1/auth/session` is limited per client IP, 30 attempts per 15 minutes (`logout_ip`), counting every attempt whether or not the token is valid. Above that, `429 rate_limited` with an integer `Retry-After`. The limit runs before the token lookup, because the route resolves a presented bearer token without first verifying it.
 
 ### 5.4 `GET /api/v1/me`
 - Auth: bearer. `X-Device-Id` must match the token's device.
@@ -94,7 +101,7 @@ Base path `/api/v1` (`API_SPEC.md` §1). Error envelope `{ "error": { "code", "m
 - `PUT /api/v1/me/reminder-device` → `{ "device_id" }` → `200 { "user": { … } }`. The device must belong to the caller and not be revoked. A foreign, missing or revoked device returns the same generic `404 not_found`. Ownership is checked atomically with the update (section 10, item 4 and D-FK1). `401` without valid authentication; `422 validation_failed` for a malformed `device_id`.
 - `GET /api/v1/devices` → `200 { "devices": [ … ] }`. Active devices of the caller only. Fields: `id`, `platform`, `app_version`, `os_version`, `model`, `last_seen_at`. `401` without valid authentication.
 - `PUT /api/v1/devices/:id` → update-only, metadata fields only: `{ "app_version", "os_version", "model" }` → `200 { "device": { … } }`. It never accepts `push_token`, `capabilities`, `platform` or `user_id`. `last_seen_at` is server-managed. Foreign, missing or revoked ids → `404 not_found`. `422 validation_failed` for invalid fields. `401` without valid authentication. Device creation stays in the login claim flow.
-- `DELETE /api/v1/devices/:id` → `204 No Content`. Revokes the device (not a physical delete), revokes its session tokens, and clears `users.reminder_device_id` if it references the device, all in one transaction. Foreign, missing or revoked ids → `404 not_found`. `401` without valid authentication.
+- `DELETE /api/v1/devices/:id` → `204 No Content`. Revokes the device (not a physical delete), revokes its session tokens, and clears the reminder designation (`users.reminder_ownership_id`, the only stored designation since M7b) if it refers to the device's ownership, all in one transaction. Foreign, missing or revoked ids → `404 not_found`. `401` without valid authentication.
 - Device responses never expose `user_id`, `push_token` or internal authentication data.
 
 ### 5.6 Documentation changes required
@@ -220,6 +227,8 @@ Status: **not started.** Conflict C17 is resolved by this decision.
 
 ## 10. Database changes (approved)
 
+> **Historical plan.** The items below describe the original Module 1 schema plan. They are superseded where they name `devices.user_id` or `users.reminder_device_id`: M6 removed the composite keys, and M7b (`20261206100006`, implemented, not applied) removed both columns. The current model is in `DATABASE_SCHEMA.md`, "Device identity and account ownership".
+
 Migrations are listed here and written in M1-B2 (legacy: task B2). No migration is written by this document.
 
 1. Enable the `citext` extension (reversible via `DROP EXTENSION` in `down`).
@@ -313,20 +322,20 @@ Every item stays tracked. Status for each is **Not verified** until a recorded r
 | Carry-over item | Scheduled at | Prerequisite | New dependency? | Status |
 |---|---|---|---|---|
 | **I1 — i18n setup** (i18next, react-i18next, expo-localization, intl-pluralrules; English resources; RTL-ready styles) | Before the mobile login and register screens (section 9.6, step E). Phase 1 exit requirement E5. | Decision recorded (ARCHITECTURE D27) | Yes (four packages, approved at install time) | Decision recorded; not installed |
-| **OAS1 — OpenAPI Spex integration** (Swagger UI at `/api/docs` in dev) | M1-C5 (legacy: task C, alongside slice A endpoints) | None | Yes (`open_api_spex`) | Not started |
-| **OAS2 — TypeScript types generated from the OpenAPI document** into `shared/types/` | M1-C5 (legacy: task C), once OAS1 exports the document; the mobile client moves from hand-written types to generated types when available | OAS1 | Yes (generator tool, to be approved) | Not started |
-| **OAS3 — drift check** in CI (fails if the exported spec or generated types are stale) | M1-C5 (legacy: task C) | OAS1, OAS2 | No | Not started |
+| **OAS1 — OpenAPI Spex integration** (Swagger UI at `/api/docs` in dev) | M1-C5 (legacy: task C, alongside slice A endpoints) | None | Yes (`open_api_spex`) | Implemented (`aaed2b2`) |
+| **OAS2 — TypeScript types generated from the OpenAPI document** into `shared/types/` | M1-C5 (legacy: task C), once OAS1 exports the document; the mobile client moves from hand-written types to generated types when available | OAS1 | Yes (generator tool, to be approved) | Not implemented: no generated types exist (`shared/` holds only `openapi/`) |
+| **OAS3 — drift check** in CI (fails if the exported spec or generated types are stale) | M1-C5 (legacy: task C) | OAS1, OAS2 | No | Partly: spec drift test in `api_spec_test.exs` (`aaed2b2`); CI wiring and the generated-types check are not implemented |
 | **SQ1 / CO1 — SQLite database and migration foundation** (expo-sqlite, migration runner, empty schema) | Before Module 2 local persistence; a prerequisite of Module 2 | Expo dev build | Yes (already listed as `expo-sqlite` in ARCHITECTURE §2; to confirm) | Not started |
 | **CI-1 — Credo** | M1-C0 (legacy: task B, first CI extension after M1-B1) | Backend compile | Yes (`credo`, dev only) | Committed in `93c9a64` with its CI step (per its commit message); GitHub Actions has not run it |
-| **CI-2 — Dialyzer** | M1-C6 (legacy: task C; PLT cache required; slow) | CI-1 | Yes (`dialyxir`, dev only) | Not started |
-| **CI-3 — ExUnit `:concurrency` job** (separate database, run outside the sandbox) | M1-C6 (legacy: task C), as soon as the first concurrency test exists | Concurrency tests (written in M1-C1, per commit `93c9a64`) | No | Not started |
-| **LD1 — LiveDashboard verification** (mounted only in development, not in production; access restricted) | M1-C6 (legacy: task C), before slice A sign-off | Existing dependency (`phoenix_live_dashboard`) | No | Partly present; not verified |
+| **CI-2 — Dialyzer** | M1-C6 (legacy: task C; PLT cache required; slow) | CI-1 | Yes (`dialyxir`, dev only) | Implemented and verified locally (`8027d93`); CI result not recorded |
+| **CI-3 — ExUnit `:concurrency` job** (separate database, run outside the sandbox) | M1-C6 (legacy: task C), as soon as the first concurrency test exists | Concurrency tests (written in M1-C1, per commit `93c9a64`) | No | Implemented (`8027d93`); CI result not recorded |
+| **LD1 — LiveDashboard verification** (mounted only in development, not in production; access restricted) | M1-C6 (legacy: task C), before slice A sign-off | Existing dependency (`phoenix_live_dashboard`) | No | Verified locally (`8027d93`) |
 | CO2: Fake AI adapters | Module 4 | Module 4 | — | Not started (scheduled) |
 | CO3: Fake location adapters | Module 7 | Module 7 | — | Not started (scheduled) |
 | CO2: BreakerSupervisor | Module 4 | Module 4 | — | Not started (scheduled) |
 | CO4: TaskSupervisor | Module 2 or 7, per existing allocation (places fan-out is Module 7) | As allocated | — | Not started (scheduled) |
 | CO5: Presence | Module 5 or 8, per existing allocation | As allocated | — | Not started (scheduled) |
-| RateLimiter (supervision tree) | M1-C4 (legacy: Module 1, task C) | — | No | Not started |
+| RateLimiter (supervision tree) | M1-C4 (legacy: Module 1, task C) | — | No | Implemented (`43f6776`) |
 
 **Roadmap conflict recorded, not silently changed:** the roadmap's Phase 1 bullets list TaskSupervisor, Presence, BreakerSupervisor, Fake adapters and SQLite as Phase 1 items. The approved schedule places them in later modules. Phase 1 exit (`docker compose up` plus `mix test` green on a fresh clone, and the mobile app logs in) does not depend on them. The owner should confirm this reading, after which the roadmap Phase 1 bullets are amended to match.
 
@@ -353,7 +362,7 @@ These are the approved **development defaults**. They are configurable policy va
 
 The lettered steps below are the original (legacy) sequence. Canonical mapping: A = contract; B = M1-B1, M1-B2 (CI-1 Credo moved to M1-C0); C = M1-C1 (contexts, tokens, sessions), M1-C2 (HTTP endpoints), M1-C4 (rate limiting), M1-C5 (OpenAPI, types, drift), M1-C6 (CI-2, CI-3, LD1); D, E = M1-D, M1-E; F = M1-F; G = Module 1 completion review. There is no M1-C3.
 
-**Approved task order:** M1-C2 (committed locally, not pushed) -> M1-C4 -> M1-C5 -> M1-C6 -> M1-F -> M1-D/E -> Module 1 completion review -> Module 2. M1-C4 precedes M1-C5. M1-C5 is not blocked by M1-C4 in code; the approved sequence places it after. **M1-F must be complete before Module 2 begins.** Open for owner confirmation: the legacy step F lists a mobile reset screen, which depends on the mobile work in M1-D/E. This plan keeps that item under M1-F and does not resolve its ordering.
+**Approved task order:** M1-C2 (committed and pushed) -> M1-C4 -> M1-C5 -> M1-C6 -> M1-F -> M1-D/E -> Module 1 completion review -> Module 2. M1-C4 precedes M1-C5. M1-C5 is not blocked by M1-C4 in code; the approved sequence places it after. **M1-F must be complete before Module 2 begins.** Open for owner confirmation: the legacy step F lists a mobile reset screen, which depends on the mobile work in M1-D/E. This plan keeps that item under M1-F and does not resolve its ordering.
 
 **A. Finalise the authentication contract and decisions.** *(Recorded in this document and `API_SPEC.md`.)*
 
@@ -386,7 +395,7 @@ Each step records real results. No step is marked complete without them.
 ## 18. Acceptance criteria
 - Register returns the same `202` and body for new and duplicate emails; no account existence is revealed.
 - Login returns the same `401` for unknown email and wrong password.
-- Logout revokes the token; reuse returns `401`.
+- Logout ends the presented session. A retry returns `204` (idempotent). A superseded token returns `401` and does not end the newer session.
 - Reset revokes all sessions, is single-use, and expires after one hour.
 - Another user's devices cannot be read, changed or designated (`404`).
 - Login, register, forgot and reset are rate limited with `Retry-After`.
@@ -418,13 +427,13 @@ Each step records real results. No step is marked complete without them.
 - Orchestration and documentation: the main session.
 
 ## 22. Actual test results
-Recorded per step in `docs/module-1-record.md`. B1: Windows `mix test --warnings-as-errors` 22 passed; Linux container 22 passed. B2: Windows `mix test --warnings-as-errors` 48 passed; Linux container 48 passed on a fresh PostgreSQL 18.7 database. GitHub Actions not run. No test results for M1-C0, M1-C1 or M1-C2 are recorded in `docs/module-1-record.md` or this document.
+Recorded per step in `docs/module-1-record.md`, which is the source of truth for results. Reconciled 2026-12-05: B1 Windows 22 passed and Linux container 22 passed; B2 Windows 48 passed and Linux container 48 passed on PostgreSQL 18.7 (both as previously recorded). M1-C4: focused rate-limit and reset-concurrency tests, 46 passed (2026-12-05). Committed HEAD `fe91792`: full suite 526 passed, 0 failed, 24 excluded, and concurrency selection 23 passed (2026-12-05, scratch copy of HEAD). GitHub Actions has not run on the Module 1 commits; no CI result is recorded. Results for M1-C0, M1-C1 and M1-C2 are not recorded separately.
 
 ## 23. Completion status
-**In progress.** Decisions approved 2026-11-27. Task M1-B1 (Argon2 dependency and configuration) implemented 2026-11-28, independently reviewed, committed and pushed as `4c581cf`. M1-B2 (database layer) implemented, accepted by the owner and committed as `201dc64`. M1-C0 and M1-C1 committed as `93c9a64`; M1-C2 committed locally as `c45e6a6`. M1-C4, M1-C5 and M1-C6 not started. M1-F: S0 documentation reconciled 2026-11-29; implementation not started (S1–S7). M1-D/E not started. Redaction requirements (section 11) are a documented carryover.
+**Backend implementation committed; Module 1 not closed.** Decisions approved 2026-11-27. Committed: M1-B1 `4c581cf`, M1-B2 `201dc64`, M1-C0 and M1-C1 `93c9a64`, M1-C2 `c45e6a6`, M1-C4 `43f6776`, M1-C5 `aaed2b2` (OAS2 not implemented), M1-C6 `8027d93`, M1-F S0–S4 `db4fb37`, S5 `7606bfe`, S6 `2246c07`, S7 `fe917929fee2bf41f5cd388a9671a506cf1d6918`. Open: physical iPhone acceptance, mobile M1-D/E acceptance, CI verification after pushing, the fresh-clone check (E1), S7 owner acceptance, and the completion review (G). Redaction requirements (section 11) are a documented carryover.
 
 ## 24. Handover notes
-- Module 1 plan is approved. M1-B1, M1-B2, M1-C0, M1-C1 and M1-C2 are committed (M1-C2 locally only); M1-C4 onward is not implemented. Verification recorded so far (M1-B1, M1-B2) is in `docs/module-1-record.md`.
+- Module 1 plan is approved. The backend slices M1-B1 through M1-F S7 are committed (HEAD `fe91792`). S5, S6 and S7 are local only at the last fetch. Mobile M1-D/E acceptance, physical-device checks and the completion review remain open. Verification is recorded in `docs/module-1-record.md`.
 - Module 0A is committed on `feat/module-0-foundation` (7329b4e) and not merged to `main`. Its health endpoint and mobile client are the base for Module 1.
 - Expo Router, RNTL, Argon2id and the other dependencies must each be installed with an approved install step, and the installed versions recorded.
 - The carry-over items in section 16 must not be marked complete without recorded evidence.

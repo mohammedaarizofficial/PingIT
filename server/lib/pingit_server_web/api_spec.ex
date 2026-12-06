@@ -31,7 +31,7 @@ defmodule PingitServerWeb.ApiSpec do
     Server
   }
 
-  @error_codes ~w(unauthorized not_found validation_failed rate_limited service_unavailable bad_request internal_error)
+  @error_codes ~w(unauthorized not_found validation_failed conflict rate_limited service_unavailable bad_request internal_error)
 
   # The API document version follows the project version in mix.exs.
   @version Mix.Project.config()[:version]
@@ -72,7 +72,16 @@ defmodule PingitServerWeb.ApiSpec do
         get: device_show_op(),
         put: device_update_op(),
         delete: device_delete_op()
-      }
+      },
+      "/api/v1/reminders" => %PathItem{get: reminders_index_op(), post: reminders_create_op()},
+      "/api/v1/reminders/interpret" => %PathItem{post: interpret_op()},
+      "/api/v1/reminders/{id}" => %PathItem{
+        get: reminder_show_op(),
+        patch: reminder_update_op(),
+        delete: reminder_delete_op()
+      },
+      "/api/v1/reminders/{id}/complete" => %PathItem{post: reminder_complete_op()},
+      "/api/v1/reminders/{id}/snooze" => %PathItem{post: reminder_snooze_op()}
     }
   end
 
@@ -226,14 +235,22 @@ defmodule PingitServerWeb.ApiSpec do
     %Operation{
       operationId: "logout",
       tags: ["auth"],
-      summary: "Revoke the current session",
+      summary: "End the presented session (recoverable logout)",
       description:
-        "Revokes only the presented bearer token. `X-Device-Id` is not required. " <>
-          "A repeated call with the same token returns 401.",
+        "Ends only the session of the presented bearer token. `X-Device-Id` is not required and " <>
+          "is never authorization. The token is resolved by its hash, including expired and " <>
+          "revoked rows. Returns 204 when the session is ended, when its ownership was already " <>
+          "released (so a retry succeeds), or when an expired or revoked session's active " <>
+          "ownership is released because no live session still holds it. Returns the generic 401 " <>
+          "for an unknown or malformed token, and for a superseded token whose active ownership a " <>
+          "live session still references; nothing changes in those cases. Returns 429 when the " <>
+          "per-IP limit is exceeded. Responses never reveal whether a token exists or is expired, " <>
+          "revoked or superseded.",
       security: [%{"bearerAuth" => []}],
       responses: %{
-        204 => %Response{description: "Session revoked. No response body."},
-        401 => response_ref("Unauthorized")
+        204 => %Response{description: "Session ended, or already ended. No response body."},
+        401 => response_ref("Unauthorized"),
+        429 => response_ref("RateLimited")
       }
     }
   end
@@ -414,6 +431,227 @@ defmodule PingitServerWeb.ApiSpec do
     }
   end
 
+  defp reminders_index_op do
+    %Operation{
+      operationId: "listReminders",
+      tags: ["reminders"],
+      summary: "List the caller's reminders",
+      description:
+        "Requires the bearer token and `X-Device-Id`. Returns the caller's reminders, newest " <>
+          "first. Deleted reminders are excluded. `status` is optional.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        %Parameter{
+          name: "status",
+          in: :query,
+          required: false,
+          schema: %Schema{type: :string, enum: ["active", "completed", "cancelled"]}
+        }
+      ],
+      responses: %{
+        200 => json_response("The caller's reminders.", schema_ref("RemindersResponse")),
+        401 => response_ref("Unauthorized"),
+        422 => json_response("`status` is not a supported value.", schema_ref("ErrorEnvelope"))
+      }
+    }
+  end
+
+  defp reminders_create_op do
+    %Operation{
+      operationId: "createReminder",
+      tags: ["reminders"],
+      summary: "Create a reminder",
+      description:
+        "Creates a time reminder (`trigger_type` `time`, with `scheduled_at`) or a location " <>
+          "reminder (`trigger_type` `location`, with `place_categories`). Only the documented " <>
+          "fields are accepted. The owner, status and `lock_version` are set by the server.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [%Reference{"$ref": "#/components/parameters/DeviceId"}],
+      requestBody: %RequestBody{
+        required: true,
+        content: %{
+          "application/json" => %MediaType{schema: schema_ref("ReminderCreateRequest")}
+        }
+      },
+      responses: %{
+        201 => json_response("The created reminder.", schema_ref("ReminderResponse")),
+        401 => response_ref("Unauthorized"),
+        422 => json_response("Validation failed.", schema_ref("ErrorEnvelope"))
+      }
+    }
+  end
+
+  defp interpret_op do
+    %Operation{
+      operationId: "interpretReminder",
+      tags: ["reminders"],
+      summary: "Interpret a reminder request (no persistence)",
+      description:
+        "Interprets free text with the AI provider and returns a validated result. It never " <>
+          "creates or changes a reminder. `status` `ready` describes a reminder that could be " <>
+          "created; `needs_clarification` returns one question. Provider failures return a generic " <>
+          "`503 service_unavailable`.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [%Reference{"$ref": "#/components/parameters/DeviceId"}],
+      requestBody: %RequestBody{
+        required: true,
+        content: %{
+          "application/json" => %MediaType{schema: schema_ref("InterpretRequest")}
+        }
+      },
+      responses: %{
+        200 =>
+          json_response("The validated interpretation.", schema_ref("InterpretationResponse")),
+        401 => response_ref("Unauthorized"),
+        422 => json_response("Validation failed.", schema_ref("ErrorEnvelope")),
+        429 => response_ref("RateLimited"),
+        503 => response_ref("ServiceUnavailable")
+      }
+    }
+  end
+
+  defp reminder_show_op do
+    %Operation{
+      operationId: "getReminder",
+      tags: ["reminders"],
+      summary: "Get one reminder",
+      description:
+        "Requires the bearer token and `X-Device-Id`. A foreign, missing or deleted id returns " <>
+          "the same `404 not_found`.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        reminder_id_path_param()
+      ],
+      responses: %{
+        200 => json_response("The reminder.", schema_ref("ReminderResponse")),
+        401 => response_ref("Unauthorized"),
+        404 => response_ref("NotFound")
+      }
+    }
+  end
+
+  defp reminder_update_op do
+    %Operation{
+      operationId: "updateReminder",
+      tags: ["reminders"],
+      summary: "Edit a reminder",
+      description:
+        "Requires `lock_version`, which must equal the stored value (`409 conflict` otherwise). " <>
+          "A completed reminder cannot be edited. `status` may be set to `active` or `cancelled` " <>
+          "only; use the complete endpoint to complete a reminder.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        reminder_id_path_param()
+      ],
+      requestBody: %RequestBody{
+        required: true,
+        content: %{
+          "application/json" => %MediaType{schema: schema_ref("ReminderUpdateRequest")}
+        }
+      },
+      responses: %{
+        200 => json_response("The updated reminder.", schema_ref("ReminderResponse")),
+        401 => response_ref("Unauthorized"),
+        404 => response_ref("NotFound"),
+        409 => response_ref("Conflict"),
+        422 => json_response("Validation failed.", schema_ref("ErrorEnvelope"))
+      }
+    }
+  end
+
+  defp reminder_delete_op do
+    %Operation{
+      operationId: "deleteReminder",
+      tags: ["reminders"],
+      summary: "Delete a reminder",
+      description:
+        "Soft delete: the reminder is hidden from every later request, and its row is kept. " <>
+          "`lock_version` is a required query parameter that must match the stored value.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        reminder_id_path_param(),
+        %Parameter{
+          name: "lock_version",
+          in: :query,
+          required: true,
+          schema: %Schema{type: :integer, minimum: 1}
+        }
+      ],
+      responses: %{
+        204 => %Response{description: "Reminder deleted. No response body."},
+        401 => response_ref("Unauthorized"),
+        404 => response_ref("NotFound"),
+        409 => response_ref("Conflict"),
+        422 => json_response("`lock_version` is missing or invalid.", schema_ref("ErrorEnvelope"))
+      }
+    }
+  end
+
+  defp reminder_complete_op do
+    %Operation{
+      operationId: "completeReminder",
+      tags: ["reminders"],
+      summary: "Complete a reminder",
+      description:
+        "Completes an active reminder. Completing an already completed reminder returns it " <>
+          "unchanged. A cancelled reminder returns `409 conflict`.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        reminder_id_path_param()
+      ],
+      responses: %{
+        200 => json_response("The completed reminder.", schema_ref("ReminderResponse")),
+        401 => response_ref("Unauthorized"),
+        404 => response_ref("NotFound"),
+        409 => response_ref("Conflict")
+      }
+    }
+  end
+
+  defp reminder_snooze_op do
+    %Operation{
+      operationId: "snoozeReminder",
+      tags: ["reminders"],
+      summary: "Snooze a reminder",
+      description:
+        "Sets `snooze_until` on an active reminder. The time must be in the future, and " <>
+          "`lock_version` must match the stored value.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        reminder_id_path_param()
+      ],
+      requestBody: %RequestBody{
+        required: true,
+        content: %{
+          "application/json" => %MediaType{schema: schema_ref("ReminderSnoozeRequest")}
+        }
+      },
+      responses: %{
+        200 => json_response("The snoozed reminder.", schema_ref("ReminderResponse")),
+        401 => response_ref("Unauthorized"),
+        404 => response_ref("NotFound"),
+        409 => response_ref("Conflict"),
+        422 => json_response("Validation failed.", schema_ref("ErrorEnvelope"))
+      }
+    }
+  end
+
+  defp reminder_id_path_param do
+    %Parameter{
+      name: "id",
+      in: :path,
+      required: true,
+      description: "Reminder id (UUID). A malformed id is treated like a missing one.",
+      schema: %Schema{type: :string}
+    }
+  end
+
   defp device_id_path_param do
     %Parameter{
       name: "id",
@@ -461,6 +699,12 @@ defmodule PingitServerWeb.ApiSpec do
             "Malformed request, for example a malformed JSON body.",
             schema_ref("ErrorEnvelope")
           ),
+        "Conflict" =>
+          json_response(
+            "The reminder has changed (stale `lock_version`) or cannot be changed in its " <>
+              "current state. Refresh the reminder and retry.",
+            schema_ref("ErrorEnvelope")
+          ),
         "NotFound" =>
           json_response(
             "The resource was not found. The same body is returned for a foreign, missing, " <>
@@ -491,63 +735,6 @@ defmodule PingitServerWeb.ApiSpec do
 
   defp schemas do
     %{
-      "Device" => %Schema{
-        title: "Device",
-        type: :object,
-        required: [:id, :platform, :app_version, :os_version, :model, :last_seen_at],
-        description:
-          "A device the caller owns. Never includes `user_id`, `push_token`, `capabilities` " <>
-            "or revocation data.",
-        properties: %{
-          id: %Schema{type: :string, format: :uuid},
-          platform: %Schema{type: :string, enum: ["ios", "android"]},
-          app_version: %Schema{type: :string},
-          os_version: %Schema{type: :string},
-          model: %Schema{type: :string},
-          last_seen_at: %Schema{type: :string, format: :"date-time", nullable: true}
-        }
-      },
-      "DeviceResponse" => %Schema{
-        title: "DeviceResponse",
-        type: :object,
-        required: [:device],
-        properties: %{device: schema_ref("Device")}
-      },
-      "DevicesResponse" => %Schema{
-        title: "DevicesResponse",
-        type: :object,
-        required: [:devices],
-        properties: %{devices: %Schema{type: :array, items: schema_ref("Device")}}
-      },
-      "ReminderDeviceRequest" => %Schema{
-        title: "ReminderDeviceRequest",
-        type: :object,
-        required: [:device_id],
-        additionalProperties: false,
-        description: "The body accepts only `device_id`. Any other key is rejected with 422.",
-        properties: %{
-          device_id: %Schema{
-            type: :string,
-            format: :uuid,
-            description: "An active device owned by the caller."
-          }
-        },
-        example: %{device_id: "00000000-0000-4000-8000-000000000000"}
-      },
-      "DeviceUpdateRequest" => %Schema{
-        title: "DeviceUpdateRequest",
-        type: :object,
-        required: [:app_version, :os_version, :model],
-        additionalProperties: false,
-        description:
-          "Full replacement of the three editable fields. Any other key is rejected with 422.",
-        properties: %{
-          app_version: %Schema{type: :string},
-          os_version: %Schema{type: :string},
-          model: %Schema{type: :string}
-        },
-        example: %{app_version: "1.0.1", os_version: "17.1", model: "iPhone"}
-      },
       "ErrorEnvelope" => %Schema{
         title: "ErrorEnvelope",
         type: :object,
@@ -761,6 +948,221 @@ defmodule PingitServerWeb.ApiSpec do
           }
         },
         example: %{display_name: "Example Name", timezone: "Europe/Berlin", locale: "en"}
+      },
+      "Device" => %Schema{
+        title: "Device",
+        type: :object,
+        required: [:id, :platform, :app_version, :os_version, :model, :last_seen_at],
+        description:
+          "A device the caller owns. Never includes `user_id`, `push_token`, `capabilities` " <>
+            "or revocation data.",
+        properties: %{
+          id: %Schema{type: :string, format: :uuid},
+          platform: %Schema{type: :string, enum: ["ios", "android"]},
+          app_version: %Schema{type: :string},
+          os_version: %Schema{type: :string},
+          model: %Schema{type: :string},
+          last_seen_at: %Schema{type: :string, format: :"date-time", nullable: true}
+        }
+      },
+      "DeviceResponse" => %Schema{
+        title: "DeviceResponse",
+        type: :object,
+        required: [:device],
+        properties: %{device: schema_ref("Device")}
+      },
+      "DevicesResponse" => %Schema{
+        title: "DevicesResponse",
+        type: :object,
+        required: [:devices],
+        properties: %{devices: %Schema{type: :array, items: schema_ref("Device")}}
+      },
+      "ReminderDeviceRequest" => %Schema{
+        title: "ReminderDeviceRequest",
+        type: :object,
+        required: [:device_id],
+        additionalProperties: false,
+        description: "The body accepts only `device_id`. Any other key is rejected with 422.",
+        properties: %{
+          device_id: %Schema{
+            type: :string,
+            format: :uuid,
+            description: "An active device owned by the caller."
+          }
+        },
+        example: %{device_id: "00000000-0000-4000-8000-000000000000"}
+      },
+      "DeviceUpdateRequest" => %Schema{
+        title: "DeviceUpdateRequest",
+        type: :object,
+        required: [:app_version, :os_version, :model],
+        additionalProperties: false,
+        description:
+          "Full replacement of the three editable fields. Any other key is rejected with 422.",
+        properties: %{
+          app_version: %Schema{type: :string},
+          os_version: %Schema{type: :string},
+          model: %Schema{type: :string}
+        },
+        example: %{app_version: "1.0.1", os_version: "17.1", model: "iPhone"}
+      },
+      "Reminder" => %Schema{
+        title: "Reminder",
+        type: :object,
+        required: [
+          :id,
+          :task,
+          :trigger_type,
+          :place_categories,
+          :radius_m,
+          :status,
+          :lock_version,
+          :inserted_at,
+          :updated_at
+        ],
+        properties: %{
+          id: %Schema{type: :string, format: :uuid},
+          task: %Schema{type: :string, maxLength: 100},
+          notes: %Schema{type: :string, maxLength: 500, nullable: true},
+          trigger_type: %Schema{type: :string, enum: ["time", "location"]},
+          scheduled_at: %Schema{type: :string, format: :"date-time", nullable: true},
+          place_categories: %Schema{
+            type: :array,
+            items: %Schema{
+              type: :string,
+              enum: PingitServer.Reminders.Reminder.place_categories()
+            }
+          },
+          radius_m: %Schema{type: :integer, minimum: 50, maximum: 5000},
+          status: %Schema{type: :string, enum: ["active", "completed", "cancelled"]},
+          snooze_until: %Schema{type: :string, format: :"date-time", nullable: true},
+          completed_at: %Schema{type: :string, format: :"date-time", nullable: true},
+          lock_version: %Schema{type: :integer, minimum: 1},
+          inserted_at: %Schema{type: :string, format: :"date-time"},
+          updated_at: %Schema{type: :string, format: :"date-time"}
+        }
+      },
+      "ReminderResponse" => %Schema{
+        title: "ReminderResponse",
+        type: :object,
+        required: [:reminder],
+        properties: %{reminder: schema_ref("Reminder")}
+      },
+      "RemindersResponse" => %Schema{
+        title: "RemindersResponse",
+        type: :object,
+        required: [:reminders],
+        properties: %{reminders: %Schema{type: :array, items: schema_ref("Reminder")}}
+      },
+      "InterpretRequest" => %Schema{
+        title: "InterpretRequest",
+        type: :object,
+        required: [:text],
+        additionalProperties: false,
+        properties: %{
+          text: %Schema{type: :string, minLength: 1, maxLength: 500},
+          timezone: %Schema{
+            type: :string,
+            description:
+              "IANA time zone, e.g. Europe/Berlin. Defaults to the user's profile time zone."
+          }
+        }
+      },
+      "InterpretationResponse" => %Schema{
+        title: "InterpretationResponse",
+        type: :object,
+        required: [:interpretation],
+        properties: %{interpretation: schema_ref("Interpretation")}
+      },
+      "Interpretation" => %Schema{
+        title: "Interpretation",
+        type: :object,
+        description:
+          "Validated by the backend, not trusted from the model. `ready`: create-ready fields are " <>
+            "set. `needs_clarification`: `clarification_question` is set and other fields are null " <>
+            "unless determined.",
+        required: [
+          :status,
+          :task,
+          :trigger_type,
+          :scheduled_at,
+          :place_categories,
+          :radius_m,
+          :clarification_question
+        ],
+        properties: %{
+          status: %Schema{type: :string, enum: ["ready", "needs_clarification"]},
+          task: %Schema{type: :string, nullable: true, maxLength: 100},
+          trigger_type: %Schema{type: :string, enum: ["time", "location"], nullable: true},
+          scheduled_at: %Schema{type: :string, format: :"date-time", nullable: true},
+          place_categories: %Schema{
+            type: :array,
+            items: %Schema{
+              type: :string,
+              enum: PingitServer.Reminders.Reminder.place_categories()
+            }
+          },
+          radius_m: %Schema{type: :integer, minimum: 50, maximum: 5000, nullable: true},
+          clarification_question: %Schema{type: :string, nullable: true, maxLength: 200}
+        }
+      },
+      "ReminderCreateRequest" => %Schema{
+        title: "ReminderCreateRequest",
+        type: :object,
+        required: [:task, :trigger_type],
+        additionalProperties: false,
+        description:
+          "Time reminders need `scheduled_at` (future) and no `place_categories`. Location " <>
+            "reminders need `place_categories` and no `scheduled_at`. Other keys are rejected.",
+        properties: %{
+          task: %Schema{type: :string, maxLength: 100},
+          notes: %Schema{type: :string, maxLength: 500},
+          trigger_type: %Schema{type: :string, enum: ["time", "location"]},
+          scheduled_at: %Schema{type: :string, format: :"date-time"},
+          place_categories: %Schema{
+            type: :array,
+            items: %Schema{
+              type: :string,
+              enum: PingitServer.Reminders.Reminder.place_categories()
+            }
+          },
+          radius_m: %Schema{type: :integer, minimum: 50, maximum: 5000, default: 200}
+        }
+      },
+      "ReminderUpdateRequest" => %Schema{
+        title: "ReminderUpdateRequest",
+        type: :object,
+        required: [:lock_version],
+        additionalProperties: false,
+        description:
+          "`lock_version` is required and must equal the stored value. Any field above may be " <>
+            "changed; `status` may be `active` or `cancelled`.",
+        properties: %{
+          lock_version: %Schema{type: :integer, minimum: 1},
+          task: %Schema{type: :string, maxLength: 100},
+          notes: %Schema{type: :string, maxLength: 500, nullable: true},
+          trigger_type: %Schema{type: :string, enum: ["time", "location"]},
+          scheduled_at: %Schema{type: :string, format: :"date-time", nullable: true},
+          place_categories: %Schema{
+            type: :array,
+            items: %Schema{
+              type: :string,
+              enum: PingitServer.Reminders.Reminder.place_categories()
+            }
+          },
+          radius_m: %Schema{type: :integer, minimum: 50, maximum: 5000},
+          status: %Schema{type: :string, enum: ["active", "cancelled"]}
+        }
+      },
+      "ReminderSnoozeRequest" => %Schema{
+        title: "ReminderSnoozeRequest",
+        type: :object,
+        required: [:snooze_until, :lock_version],
+        additionalProperties: false,
+        properties: %{
+          snooze_until: %Schema{type: :string, format: :"date-time"},
+          lock_version: %Schema{type: :integer, minimum: 1}
+        }
       },
       "ForgotAccepted" => %Schema{
         title: "ForgotAccepted",

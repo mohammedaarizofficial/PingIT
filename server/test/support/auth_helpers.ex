@@ -59,4 +59,23 @@ defmodule PingitServerWeb.AuthHelpers do
   end
 
   def bearer(conn, token), do: put_req_header(conn, "authorization", "Bearer " <> token)
+
+  @doc """
+  The reminder device of a user, derived from the reminder ownership (M7b). Accepts a user struct
+  or a user id. Always re-reads the database (forced preload), so it reflects the stored state.
+  Returns the device id, or nil when no device is designated.
+  """
+  def reminder_device_id(%PingitServer.Accounts.User{} = user) do
+    user
+    |> PingitServer.Repo.preload(:reminder_device, force: true)
+    |> Map.fetch!(:reminder_device)
+    |> case do
+      nil -> nil
+      device -> device.id
+    end
+  end
+
+  def reminder_device_id(user_id) when is_binary(user_id) do
+    reminder_device_id(PingitServer.Repo.get!(PingitServer.Accounts.User, user_id))
+  end
 end

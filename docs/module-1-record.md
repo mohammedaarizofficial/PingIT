@@ -4,7 +4,7 @@ Implementation record for Module 1 (Authentication). Each step records real resu
 
 Labels: this record uses the canonical task labels (M1-B1, M1-B2, M1-C0, M1-C1, M1-C2, M1-C4, M1-C5, M1-C6, M1-F, M1-D/E). Legacy "B1", "B2" and "task C" are mapped in `docs/development-plan.md`, section "Canonical task labels and legacy mapping".
 
-**Recorded so far:** M1-B1 and M1-B2 (below) have recorded verification. M1-C0 (CI-1 Credo) and M1-C1 (contexts, tokens, sessions) are committed as `93c9a64` and present on `origin/feature/module-1-backend-b1`. M1-C2 (HTTP authentication endpoints) is committed locally as `c45e6a6`, not pushed. **No verification run for M1-C0, M1-C1 or M1-C2 is recorded in this file**, and no owner acceptance of M1-C1 or M1-C2 is recorded. Their records are to be added here. The M1-C2 endpoints must not be treated as safe for public exposure until M1-C4 (rate limiting) is implemented and verified.
+**Recorded so far:** M1-B1 and M1-B2 (below) have recorded verification. M1-C0 (CI-1 Credo) and M1-C1 (contexts, tokens, sessions) are committed as `93c9a64` and present on `origin/feature/module-1-backend-b1`. M1-C2 (HTTP authentication endpoints) is committed and pushed as `c45e6a6`. M1-C4 (rate limiting, `43f6776`), M1-C5 (`aaed2b2`), M1-C6 (`8027d93`) and M1-F S0–S7 are also committed (see their sections below; S5–S7 are local only at the last fetch). **No verification run for M1-C0, M1-C1 or M1-C2 is recorded in this file**, and no owner acceptance of M1-C1 or M1-C2 is recorded. Their records are still to be added here. The M1-C2 endpoints are gated for public exposure by the production decisions listed in the M1-C4 and M1-F sections, not by M1-C4 alone.
 
 ## M1-B1 (legacy: B1) — Argon2id dependency and configuration
 
@@ -113,9 +113,31 @@ Race-safe duplicate-email handling is provided by the unique index on `users.ema
 - Repository-wide `mix format --check-formatted` on a Windows CRLF checkout still fails for pre-existing files. This is the line-ending issue recorded above and is not a B2 problem.
 - The throwaway database `pingit_b2_roundtrip` remains on the local PostgreSQL server.
 
+## M1-C4 — Rate limiting for login, registration, forgot and reset (committed)
+
+**Status: implemented and committed as `43f6776` (2026-11-29; pushed, per the remote-tracking branch at the last fetch). Reconciled on 2026-12-05 from the commit and the tests. No separate C4 verification entry was written when the commit was made; the evidence below is from the 2026-12-05 reconciliation.**
+
+**Commits.** `43f6776` "Add Module 1 M1-C4 rate limiting for login and registration" (10 files, +914/−2). `65c4520` reconciled the task labels and recorded the approved defaults. The forgot and reset limits were added later in M1-F S4 (`db4fb37`). Note: `c45e6a6` is the M1-C2 HTTP endpoint commit, not C4.
+
+**Behaviour (from the code).**
+- `PingitServer.Infra.RateLimiter` is a token-bucket GenServer in the supervision tree. `check_and_consume/2` takes every bucket for a request in one call and consumes nothing if any bucket is empty. If the limiter is unavailable it returns `{:error, :unavailable}`, and callers fail closed with `503 service_unavailable`.
+- `PingitServerWeb.Plugs.RateLimit` handles these kinds: `:login` (client IP and the HMAC of the normalised email), `:register` (client IP), `:reset` (client IP), and `:forgot` (client IP and HMAC of the email, applied in the controller after validation).
+- A `429` carries `Retry-After` as an integer number of seconds of at least 1, and does not say which bucket was exhausted.
+- Limits (`config/config.exs`): login 20 per 15 minutes per IP and 10 per 15 minutes per email; register 5 per hour per IP; forgot 5 per hour per IP and 3 per hour per email; reset 20 per 15 minutes per IP. Test configuration sets these high.
+- Client IP is `conn.remote_ip` only. Forwarded headers are not read. See the limitations below.
+
+**Tests (existing files).** `test/pingit_server/infra/rate_limiter_test.exs` (20), `test/pingit_server_web/plugs/rate_limit_test.exs` (15), `test/pingit_server/accounts/password_reset_concurrency_test.exs`, `test/pingit_server/accounts/reset_concurrency_test.exs`, `test/pingit_server_web/controllers/password_reset_http_concurrency_test.exs`, the rate-limiting section of `test/pingit_server_web/api_contract_test.exs`, and `test/pingit_server_web/controllers/password_reset_controller_test.exs` (`Retry-After` cases).
+
+**Verification (2026-12-05).** `MIX_ENV=test mix test --include concurrency` on the two rate-limit files and the three reset-concurrency files: 46 passed, 0 failed. The same files are part of the full-suite results below.
+
+**Limitations (unchanged by C4; see the production items in `docs/module-1-authentication.md`).**
+- The limiter is in memory and per node. Counts are lost on restart and are not shared between instances.
+- Behind a reverse proxy every client has the proxy's address, so one client can exhaust a bucket for everyone. No trusted-proxy design exists.
+- The limiter gives no protection against distributed abuse.
+
 ## M1-C6 — Backend engineering verification
 
-Status: implemented and verified locally on Windows (Elixir 1.20.5, OTP 29.1). **Not yet run on GitHub Actions** (branch not pushed with these changes). E1 (fresh clone) is **BLOCKED**; E8 and E9 are not marked complete.
+Status: implemented and verified locally on Windows (Elixir 1.20.5, OTP 29.1). **Not yet run on GitHub Actions** and pushed to origin (present on the remote-tracking branch at the last fetch). **GitHub Actions result not recorded.** E1 (fresh clone) is **BLOCKED**; E8 and E9 are not marked complete.
 
 ### CI-2 Dialyzer
 - Dependency `{:dialyxir, "1.4.9", only: :dev, runtime: false}` (`erlex 0.2.9` transitive). Works on Elixir 1.20.5 / OTP 29.1.
@@ -394,7 +416,7 @@ Routes (both public, `security: []`): `POST /api/v1/auth/password/forgot` and `P
 
 ## M1-F S7 — reminder device and device management (verified; owner acceptance pending)
 
-**Status: implemented and verified on the local test database (`pingit_test` and `pingit_concurrency_test`). Not committed. Owner acceptance pending. Module 1 is not complete: the completion review (G) and the physical-device checks are outstanding.**
+**Status: implemented and verified on the local test database (`pingit_test` and `pingit_concurrency_test`). Committed as `fe917929fee2bf41f5cd388a9671a506cf1d6918` (local; not on origin at the last fetch). Owner acceptance pending. Module 1 is not complete: the completion review (G) and the physical-device checks are outstanding.**
 
 **Behaviour.**
 - `GET /api/v1/devices`: the caller's active devices only, newest first. Revoked and foreign devices are excluded.
@@ -442,3 +464,15 @@ Findings:
 **Not verified in this run.** The `api_contract_test.exs` section "device management (M1-F S7)" was not part of the verification commands above. It is uncommitted and should be run before the commit.
 
 **Remaining before owner acceptance.** Commit S7 separately from the reminder and interpretation work. Run the `api_contract_test.exs` S7 section. Record the owner's acceptance. Run the Module 1 completion review (G) and the physical-device checks.
+
+## Module 1 committed-state and working-tree test results (reconciled 2026-12-05)
+
+These results were run in this session. Earlier entries in this record remain as recorded at the time.
+
+- **Full suite, committed HEAD `fe917929fee2bf41f5cd388a9671a506cf1d6918`:** `MIX_ENV=test mix test --warnings-as-errors` in a scratch copy of the index (sources checked against HEAD): **526 passed, 0 failed, 24 excluded.**
+- **Concurrency selection, committed HEAD:** `MIX_ENV=test mix test --only concurrency`: **23 passed, 527 excluded.**
+- **Full suite, working tree (uncommitted; includes Module 2 and Module 4 code):** `MIX_ENV=test mix test --warnings-as-errors`: **691 passed, 1 failed, 24 excluded.** The failure is `test/pingit_server/interpretation/date_time_test.exs:181`. Its fixture time `2026-12-04T10:00:00+01:00` has passed, so the real-clock service correctly returns a past-time clarification. It is a Module 4 test defect, not a Module 1 failure. It has not been fixed.
+- **Fresh-startup test, working tree:** `MIX_ENV=test mix test --only fresh_startup test/pingit_server/fresh_startup_test.exs`: **1 passed.**
+- **M1-F S6 full suite (recorded earlier, above):** 478 passed, 21 excluded.
+
+**Not run:** the mobile suite; Dialyzer and Credo on the committed state in this session (Dialyzer was recorded under M1-C6); GitHub Actions; the fresh-clone check (E1).

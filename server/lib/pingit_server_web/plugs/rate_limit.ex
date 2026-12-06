@@ -5,6 +5,7 @@ defmodule PingitServerWeb.Plugs.RateLimit do
       plug PingitServerWeb.Plugs.RateLimit, :login      # client IP + normalized email
       plug PingitServerWeb.Plugs.RateLimit, :register   # client IP
       plug PingitServerWeb.Plugs.RateLimit, :reset      # client IP (no email in the request)
+      plug PingitServerWeb.Plugs.RateLimit, :logout     # client IP (every attempt, valid or not)
 
   Forgot-password is limited by `consume/3`, which the controller calls after it has
   validated the email, so that malformed requests return 422 before any bucket is consumed.
@@ -39,7 +40,7 @@ defmodule PingitServerWeb.Plugs.RateLimit do
   @salt "pingit rate limiter email v1"
 
   @impl true
-  def init(kind) when kind in [:login, :register, :reset], do: kind
+  def init(kind) when kind in [:login, :register, :reset, :logout, :interpret], do: kind
 
   @impl true
   @spec call(Plug.Conn.t(), atom()) :: Plug.Conn.t()
@@ -78,8 +79,25 @@ defmodule PingitServerWeb.Plugs.RateLimit do
     [bucket({:register_ip, conn.remote_ip}, Keyword.fetch!(config, :register_ip))]
   end
 
+  # AI interpretation (external API, paid): per authenticated user, not per IP. Runs after the
+  # authentication plugs, so current_user is set.
+  defp specs(:interpret, conn, config, _email) do
+    [
+      bucket(
+        {:interpret_user, conn.assigns.current_user.id},
+        Keyword.fetch!(config, :interpret_user)
+      )
+    ]
+  end
+
   defp specs(:reset, conn, config, _email) do
     [bucket({:reset_ip, conn.remote_ip}, Keyword.fetch!(config, :reset_ip))]
+  end
+
+  # Logout parses a bearer token and does a token-hash lookup before any session check, so it is
+  # limited per client IP on every attempt, whatever the token. The token is never part of the key.
+  defp specs(:logout, conn, config, _email) do
+    [bucket({:logout_ip, conn.remote_ip}, Keyword.fetch!(config, :logout_ip))]
   end
 
   defp specs(:forgot, conn, config, email) do
