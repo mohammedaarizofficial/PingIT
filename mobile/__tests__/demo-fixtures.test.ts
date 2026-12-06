@@ -1,7 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 
-import { DEMO_MODE, DEMO_TODAY, getToday } from '../src/demo/config';
+import { DEMO_TODAY, demoFixturesEnabled, getDeviceToday, getToday } from '../src/demo/config';
 import { DEMO_REMINDERS } from '../src/demo/reminderFixtures';
 
 describe('demo fixtures', () => {
@@ -38,9 +38,13 @@ describe('demo fixtures', () => {
     expect(source).toContain('DEMO DATA. Not user data and not from the API.');
   });
 
-  it('decides the demo date in one place', () => {
-    expect(DEMO_MODE).toBe(true);
+  it('is off by default: no build variable means no fixtures', () => {
+    expect(demoFixturesEnabled()).toBe(false);
+  });
+
+  it('dates the fixtures around one fixed reference day', () => {
     expect(getToday()).toBe(DEMO_TODAY);
     expect(DEMO_TODAY).toBe('2026-11-28');
+    expect(getDeviceToday()).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 });

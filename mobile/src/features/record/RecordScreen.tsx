@@ -7,6 +7,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Button, Card, Icon, Input, LoadingIndicator, Text } from '../../components/ui';
 import { colors, motion, sizes, spacing } from '../../theme';
 import { useReminders } from '../reminders/RemindersProvider';
+import { defaultDueParts, resolveDueInput } from '../reminders/dueTime';
 import { requestMicrophonePermission, useAudioLevel } from './audioLevel';
 import { formatElapsed } from './formatElapsed';
 import { REQUEST_TTL_MS, useRecording } from './RecordingProvider';
@@ -44,6 +45,10 @@ export default function RecordScreen() {
   const [focusKey, setFocusKey] = useState(0); // bumping it remounts the typed field with autofocus
   const [micError, setMicError] = useState<'denied' | 'unavailable' | null>(null);
   const micGranted = useRef(false);
+  // Optional due time for the reminder. Tomorrow at 09:00 by default; clearing both fields means none.
+  const [dueDate, setDueDate] = useState(() => defaultDueParts(new Date()).date);
+  const [dueTime, setDueTime] = useState(() => defaultDueParts(new Date()).time);
+  const [dueError, setDueError] = useState<string | undefined>();
   const askingPermission = useRef(false);
   const startWanted = useRef(false);
   const mounted = useRef(true);
@@ -212,7 +217,20 @@ export default function RecordScreen() {
       : { title: typedTitle, description: t('record.preview.textDescription') };
 
   const save = () => {
-    addReminder({ title: draft.title, description: draft.description, dueAt: null });
+    const due = resolveDueInput(dueDate, dueTime, new Date());
+    if (!due.ok) {
+      // Nothing is saved for an invalid or past time. The user corrects it and saves again.
+      setDueError(
+        due.error === 'incomplete'
+          ? t('record.due.incomplete')
+          : due.error === 'past'
+            ? t('record.due.past')
+            : t('record.due.invalid'),
+      );
+      return;
+    }
+    setDueError(undefined);
+    addReminder({ title: draft.title, description: draft.description, dueAt: due.dueAt });
     go('saved');
   };
 
@@ -354,6 +372,41 @@ export default function RecordScreen() {
               {t('record.preview.locationNote')}
             </Text>
           )}
+          <Text variant="caption" tone="secondary" style={styles.previewLabel}>
+            {t('record.due.label')}
+          </Text>
+          <Input
+            label={t('record.due.dateLabel')}
+            value={dueDate}
+            onChangeText={(value) => {
+              setDueDate(value);
+              setDueError(undefined);
+            }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="numbers-and-punctuation"
+            accessibilityLabel={t('record.due.dateLabel')}
+          />
+          <Input
+            label={t('record.due.timeLabel')}
+            value={dueTime}
+            onChangeText={(value) => {
+              setDueTime(value);
+              setDueError(undefined);
+            }}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="numbers-and-punctuation"
+            accessibilityLabel={t('record.due.timeLabel')}
+          />
+          {dueError && (
+            <Text tone="danger" accessibilityRole="alert" accessibilityLiveRegion="polite">
+              {dueError}
+            </Text>
+          )}
+          <Text variant="caption" tone="secondary" style={styles.previewLabel}>
+            {t('record.due.hint')}
+          </Text>
           <View style={styles.previewActions}>
             <Button label={t('record.preview.save')} onPress={save} />
             <View style={styles.gap} />

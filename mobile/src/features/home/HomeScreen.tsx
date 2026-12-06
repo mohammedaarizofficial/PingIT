@@ -5,26 +5,45 @@ import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Button, Card, Icon, Text } from '../../components/ui';
-import { getToday } from '../../demo/config';
+import { getDeviceToday, getToday } from '../../demo/config';
 import { colors, radius, sizes, spacing } from '../../theme';
 import type { Reminder } from '../../types/reminders';
 import { formatDateTime, formatDayHeading, groupByDate, relativeDay } from '../../utils/reminderDates';
 import { filterReminders } from '../../utils/reminderSearch';
+import { useAuth } from '../../auth/AuthProvider';
 import { useReminders } from '../reminders/RemindersProvider';
+import { DemoNotice, GuestCard } from './GuestCards';
 import { DeleteReminderModal } from './DeleteReminderModal';
+import { NotificationPermissionNotice } from './NotificationPermissionNotice';
 import { SearchField } from './SearchField';
 import { SwipeableReminderCard } from './SwipeableReminderCard';
 
 type Section = { key: string; title: string; data: Reminder[] };
 
+/**
+ * True only for a guest (signed out). Outside an AuthProvider (tests, previews) the screen is not a
+ * guest screen. The hook call happens before any throw, so the hook order does not change.
+ */
+function useIsGuest(): boolean {
+  try {
+    return useAuth().status === 'signed-out';
+  } catch {
+    return false;
+  }
+}
+
 export default function HomeScreen() {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
   const { reminders, toggleCompleted, completeReminder, deleteReminder } = useReminders();
+  // Guest mode: no signed-in account. Demo fixtures are labelled wherever they are shown.
+  const isGuest = useIsGuest();
+  const hasDemo = reminders.some((r) => r.source === 'demo');
   const [query, setQuery] = useState('');
   // The pending delete keeps the id (not an index) and the title captured when it was requested.
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
-  const today = getToday();
+  // Fixtures are dated around the demo date; real reminders use the phone's date.
+  const today = hasDemo ? getToday() : getDeviceToday();
   const locale = i18n.language;
 
   const visible = useMemo(
@@ -66,10 +85,12 @@ export default function HomeScreen() {
           { paddingTop: spacing.xl + insets.top, paddingBottom: spacing.xl + insets.bottom },
         ]}
       >
+        {isGuest && <GuestCard />}
+        <NotificationPermissionNotice />
         <Card testID="home-empty">
-          <Text variant="heading">{t('home.empty.title')}</Text>
+          <Text variant="heading">{isGuest ? t('home.guest.emptyTitle') : t('home.empty.title')}</Text>
           <Text tone="secondary" style={styles.emptyMessage}>
-            {t('home.empty.message')}
+            {isGuest ? t('home.guest.emptyMessage') : t('home.empty.message')}
           </Text>
           <View style={styles.emptyAction}>
             <Button label={t('home.empty.cta')} onPress={() => router.navigate('/record')} />
@@ -89,7 +110,14 @@ export default function HomeScreen() {
         { paddingTop: spacing.xl + insets.top, paddingBottom: spacing.xl + insets.bottom },
       ]}
       keyboardShouldPersistTaps="handled"
-      ListHeaderComponent={<SearchField value={query} onChangeText={setQuery} />}
+      ListHeaderComponent={
+        <>
+          {isGuest && <GuestCard />}
+          <NotificationPermissionNotice />
+          {hasDemo && <DemoNotice />}
+          <SearchField value={query} onChangeText={setQuery} />
+        </>
+      }
       ListEmptyComponent={
         <Card testID="search-empty" style={styles.noResults}>
           <Text variant="heading">{t('home.search.noResults.title')}</Text>
@@ -130,6 +158,11 @@ export default function HomeScreen() {
               <Card style={styles.reminderCard}>
                 <View style={styles.cardRow}>
                   <View style={styles.cardText}>
+                    {item.source === 'demo' && (
+                      <Text variant="caption" tone="accent" testID="demo-badge">
+                        {t('home.demo.badge')}
+                      </Text>
+                    )}
                     <Text
                       style={[styles.reminderTitle, item.completed && styles.titleDone]}
                       tone={item.completed ? 'secondary' : 'primary'}

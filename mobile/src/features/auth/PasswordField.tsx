@@ -4,7 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Icon, Input } from '../../components/ui';
 import { colors, sizes } from '../../theme';
 
-type Props = Pick<TextInputProps, 'value' | 'onChangeText' | 'autoComplete' | 'textContentType' | 'returnKeyType'> & {
+type Props = Pick<TextInputProps, 'value' | 'onChangeText' | 'autoComplete' | 'textContentType' | 'returnKeyType' | 'editable'> & {
   label: string;
   error?: string;
   visible: boolean;

@@ -354,3 +354,17 @@ Not run. To be recorded per step in `docs/module-1-record.md`.
 - Expo Router, RNTL, Argon2id and the other dependencies must each be installed with an approved install step, and the installed versions recorded.
 - The carry-over items in section 16 must not be marked complete without recorded evidence.
 - Confirm the roadmap Phase 1 reading in section 16 before editing the roadmap's Phase 1 bullets.
+
+## 25. Mobile implementation additions (2026-12-05)
+
+These items were implemented on the mobile side after the approved plan above. They are recorded here so the scope documentation matches the code.
+
+**Guest-first access (product decision, 2026-12-05).** Users can open PingIT and explore it without registering or logging in. Registration and login stay available as optional actions. Guest mode never calls the authentication endpoints or device endpoints on its own, and it never forces sign-in. A guest sees a guest notice on Home with optional log-in and create-account actions. Signing out or an expired session returns the user to guest mode. Before Module 2 adds server-backed reminders, the reminder list is local: a guest and a signed-in user see the same local list.
+
+**Demo fixture gating.** The demo reminders are shown only when the build sets `EXPO_PUBLIC_DEMO_FIXTURES=true` and the bundle is a development build (`__DEV__`). The development EAS profile is the only profile that sets the flag. Demo reminders are labelled "Demo data" wherever they appear. See `mobile/src/demo/config.ts`.
+
+**Password recovery (slice B, mobile).** The forgot-password screen calls `POST /api/v1/auth/password/forgot` and shows one neutral message for every email. The reset screen takes the emailed token by hand and calls `POST /api/v1/auth/password/reset`. Errors map to fixed messages: rate limits show the `Retry-After` seconds, and an invalid, expired or used token shows one message. Neither screen reveals whether an account exists.
+
+**Device management (slice B, mobile).** Signed-in users can list their active devices, open a device's details, refresh the current device's details, designate the reminder device, and remove other devices after a confirmation. The current device has no remove action; it offers log-out instead. Device data is keyed to the signed-in account and is not kept after sign-out. Login and device-detail updates report the same generic model description and never a personal device name.
+
+**Development networking.** The `development` EAS profile sets the development API origin (`EXPO_PUBLIC_API_BASE_URL`). `app.config.ts` adds an iOS App Transport Security local-networking exception only for that profile. Preview and production builds do not get the exception and do not set the development origin.

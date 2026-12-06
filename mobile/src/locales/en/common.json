@@ -56,11 +56,42 @@
       "message": "Are you sure you want to delete '{{title}}'?",
       "cancel": "Cancel",
       "confirm": "Delete"
+    },
+    "guest": {
+      "label": "Guest mode",
+      "title": "You're exploring as a guest",
+      "message": "Reminders here are not saved to an account. Log in or create an account whenever you want to keep your own reminders.",
+      "login": "Log in",
+      "register": "Create account",
+      "emptyTitle": "No guest reminders",
+      "emptyMessage": "Guest mode does not save reminders. Log in or create an account to save yours."
+    },
+    "demo": {
+      "badge": "Demo data",
+      "notice": "These are example reminders for demonstration. They are not your reminders and are not saved."
     }
   },
   "reminders": {
     "title": "Reminders",
     "comingSoon": "Reminders are coming soon.",
+    "dueAt": "Due {{when}}",
+    "noTime": "No time set",
+    "empty": {
+      "title": "No reminders yet",
+      "message": "Create a reminder from Record. Add a time to be notified when it is due."
+    },
+    "section": {
+      "active": "Active",
+      "completed": "Completed"
+    },
+    "action": {
+      "complete": "Complete",
+      "undo": "Mark active",
+      "changeTime": "Change time",
+      "delete": "Delete",
+      "save": "Save time",
+      "cancel": "Cancel"
+    },
     "status": {
       "pending": "Pending",
       "completed": "Completed"
@@ -86,8 +117,8 @@
       "retry": "Retry"
     },
     "signedOut": {
-      "title": "Sign in to PingIT",
-      "message": "Signing in gives you access to your personal reminders and account features.",
+      "title": "You're using PingIT as a guest",
+      "message": "You can keep exploring without an account. Log in or create one to keep your own reminders.",
       "login": "Log in",
       "register": "Create account",
       "sessionEnded": "Your session has ended. Sign in again.",
@@ -103,10 +134,16 @@
     "connected": "Backend connected",
     "genericError": "Something went wrong while contacting the backend."
   },
-  "common": {
-    "demoBadge": "Demo"
-  },
   "record": {
+    "due": {
+      "label": "Remind me",
+      "dateLabel": "Date (YYYY-MM-DD)",
+      "timeLabel": "Time (HH:mm)",
+      "hint": "Leave both empty for a reminder with no time.",
+      "incomplete": "Enter both a date and a time, or leave both empty.",
+      "invalid": "Enter a real date as YYYY-MM-DD and a time as HH:mm.",
+      "past": "Choose a time in the future."
+    },
     "title": "Record",
     "voice": {
       "start": "Start recording",
@@ -146,7 +183,52 @@
       "viewHome": "View on Home"
     }
   },
+  "spike": {
+    "geofence": {
+      "title": "Geofencing spike (dev only)",
+      "warning": "Throwaway feasibility test. Shows identifiers and distances only, never coordinates. Not available in release builds.",
+      "permissions": "Permissions",
+      "foreground": "Foreground location: {{status}}",
+      "background": "Background location (Always): {{status}}",
+      "notifications": "Notifications: {{status}}",
+      "requestPermissions": "Request permissions",
+      "monitoring": "Monitoring",
+      "monitoringOn": "Monitoring {{count}} test regions.",
+      "monitoringOff": "Not monitoring.",
+      "start": "Start monitoring",
+      "stop": "Stop and remove regions",
+      "regions": "Regions: {{ids}}",
+      "distances": "Distance to each region",
+      "distanceRow": "{{id}}: about {{metres}} m",
+      "checkDistances": "Check distances",
+      "events": "Events",
+      "noEvents": "No events yet.",
+      "clearEvents": "Clear events"
+    }
+  },
+  "notifications": {
+    "time": {
+      "body": "Reminder due."
+    },
+    "geofence": {
+      "body": "You are near a place for this reminder."
+    },
+    "permission": {
+      "title": "Notifications are off",
+      "message": "Turn on notifications for PingIT in Settings so your reminders can reach you.",
+      "open": "Open Settings"
+    }
+  },
   "auth": {
+    "logoutPending": {
+      "title": "Sign-out is not finished",
+      "message": "We could not confirm sign-out with the server, so this device may still be linked to your account. Your account is hidden on this device. Check your connection and try again.",
+      "retry": "Try again",
+      "signIn": "Sign in to finish signing out",
+      "blocked": "Sign-out must be confirmed before another account can sign in.",
+      "recoverMessage": "Sign in again with the same account to finish signing out of this device. Other accounts cannot sign in until sign-out is confirmed.",
+      "mismatch": "That account is not the one whose sign-out is pending. Sign in with the same account, or try sign-out again."
+    },
     "showPassword": "Show",
     "hidePassword": "Hide",
     "showPasswordLabel": "Show password",
@@ -155,11 +237,22 @@
       "displayName": "Display name",
       "email": "Email",
       "password": "Password",
-      "confirmPassword": "Confirm password"
+      "confirmPassword": "Confirm password",
+      "newPassword": "New password"
     },
     "errors": {
       "notConnected": "Live sign-in is not connected yet.",
-      "generic": "Something went wrong. Please try again."
+      "generic": "Something went wrong. Please try again.",
+      "invalidCredentials": "Email or password is incorrect.",
+      "validation": "Check the details and try again.",
+      "rateLimited": "Too many attempts. Try again in {{seconds}} seconds.",
+      "rateLimitedNoTime": "Too many attempts. Try again later.",
+      "unreachable": "Could not reach the server. Check your connection and try again.",
+      "recoveryRateLimited": "Too many requests. Try again in {{seconds}} seconds.",
+      "recoveryRateLimitedNoTime": "Too many requests. Try again later.",
+      "recoveryUnavailable": "Password reset is unavailable right now. Try again later.",
+      "resetInvalidToken": "This reset token is invalid, has expired or has already been used. Request a new one.",
+      "resetPassword": "Check your new password and try again."
     },
     "validation": {
       "emailRequired": "Enter your email.",
@@ -169,12 +262,16 @@
       "passwordTooLong": "Password is too long.",
       "confirmMismatch": "The passwords do not match.",
       "displayNameRequired": "Enter your name.",
-      "displayNameTooLong": "Use at most 100 characters."
+      "displayNameTooLong": "Use at most 100 characters.",
+      "passwordInvalidCharacters": "Password contains a character that is not allowed.",
+      "tokenRequired": "Enter the reset token from your email."
     },
     "login": {
       "title": "Log in",
       "submit": "Log in",
-      "noAccount": "Need an account? Create one"
+      "noAccount": "Need an account? Create one",
+      "forgotPassword": "Forgot password?",
+      "passwordReset": "Your password has been changed. Log in with your new password."
     },
     "register": {
       "title": "Create account",
@@ -182,6 +279,76 @@
       "haveAccount": "Already have an account? Log in",
       "success": "If these details are valid, you can now sign in."
     },
-    "back": "Back"
+    "back": "Back",
+    "forgot": {
+      "title": "Forgot your password?",
+      "message": "Enter the email address for your account. If an account exists for it, we will send instructions for resetting your password.",
+      "submit": "Send instructions",
+      "success": "If an account exists for this email address, reset instructions have been sent. Check your inbox.",
+      "haveToken": "I have a reset token",
+      "back": "Back to log in"
+    },
+    "reset": {
+      "title": "Choose a new password",
+      "message": "Enter the reset token from your email, then choose a new password. A reset token can be used only once.",
+      "tokenLabel": "Reset token",
+      "submit": "Reset password",
+      "back": "Back to log in"
+    }
+  },
+  "devices": {
+    "title": "Devices",
+    "intro": "Devices signed in to your account. Remove a device you no longer use to sign it out.",
+    "loading": "Loading your devices",
+    "empty": "No devices are signed in to your account.",
+    "loadError": "Your devices could not be loaded.",
+    "retry": "Try again",
+    "thisDevice": "This device",
+    "reminderDevice": "Reminder device",
+    "platform": {
+      "ios": "iPhone or iPad",
+      "android": "Android"
+    },
+    "fields": {
+      "platform": "Platform",
+      "appVersion": "App version",
+      "osVersion": "OS version",
+      "model": "Model",
+      "lastSeen": "Last seen"
+    },
+    "never": "Not yet",
+    "detail": {
+      "title": "Device details",
+      "refresh": "Update this device's details",
+      "refreshed": "This device's details are up to date.",
+      "reminderHeading": "Reminder device",
+      "isReminder": "This is the reminder device.",
+      "isNotReminder": "Reminders go to the reminder device. Notifications are not active yet.",
+      "makeReminder": "Use as reminder device",
+      "reminderSet": "This device is now the reminder device.",
+      "alreadyReminder": "This is already the reminder device.",
+      "currentNote": "Only this device's own details can be updated from this phone.",
+      "otherNote": "Details are reported by each device when it signs in.",
+      "remove": "Remove device",
+      "removeTitle": "Remove this device?",
+      "removeMessage": "The device will be signed out and its session will stop working. It can sign in again later.",
+      "removeConfirm": "Yes, remove device",
+      "cancel": "Cancel",
+      "removed": "The device was removed.",
+      "logoutThis": "Log out of this device",
+      "back": "Back to devices"
+    },
+    "errors": {
+      "notFound": "This device is no longer available. Refresh the list.",
+      "validation": "The device details could not be saved.",
+      "rateLimited": "Too many requests. Try again later.",
+      "unavailable": "Device management is unavailable right now. Try again later."
+    },
+    "guest": {
+      "title": "Devices need an account",
+      "message": "Managing devices is for account holders. You can keep exploring PingIT without one.",
+      "login": "Log in",
+      "register": "Create account"
+    }
   }
 }

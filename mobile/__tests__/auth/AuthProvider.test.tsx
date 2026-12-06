@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react-native';
 import type { ReactNode } from 'react';
 
-import { AuthProvider, useAuth } from '../../src/auth/AuthProvider';
+import { AuthProvider, PendingAccountMismatchError, useAuth } from '../../src/auth/AuthProvider';
 import { ApiError } from '../../src/services/http';
 import type { User } from '../../src/types/api';
 import { failure, resetSecureStoreMock, secureStoreMock, store } from '../helpers/secureStoreMock';
@@ -16,7 +16,7 @@ const TOKEN = 'secret-session-token-AAA';
 const NEW_TOKEN = 'secret-session-token-BBB';
 
 const USER: User = {
-  id: 'u1',
+  id: '6f1c2a10-7b1e-4c3a-9d2e-1a2b3c4d5e6f',
   email: 'a@example.com',
   display_name: 'Alex',
   timezone: 'Europe/London',
@@ -230,12 +230,13 @@ describe('AuthProvider actions', () => {
     expect(result.current.status).toBe('signed-out');
     expect(result.current.user).toBeNull();
     expect(store.has(TOKEN_KEY)).toBe(false);
+    expect(store.has('pingit.logout_pending')).toBe(false);
     expect(store.get(DEVICE_KEY)).toBe(DEVICE_ID);
     const del = fetchMock.mock.calls.find(([, init]) => (init as RequestInit).method === 'DELETE');
     expect((del?.[1] as { headers: Record<string, string> }).headers.Authorization).toBe(`Bearer ${TOKEN}`);
   });
 
-  it('signOut clears the token even when the DELETE fails', async () => {
+  it('signOut keeps the token and enters logout-pending when the DELETE fails', async () => {
     store.set(TOKEN_KEY, TOKEN);
     routes['GET /api/v1/me'] = async () => res({ user: USER });
     routes['DELETE /api/v1/auth/session'] = async () => {
@@ -246,12 +247,14 @@ describe('AuthProvider actions', () => {
     await act(async () => {
       await result.current.signOut();
     });
-    expect(result.current.status).toBe('signed-out');
+    expect(result.current.status).toBe('logout-pending');
+    expect(result.current.logoutFailed).toBe(true);
+    expect(result.current.user).toBeNull();
     expect(result.current.sessionExpired).toBe(false);
-    expect(store.has(TOKEN_KEY)).toBe(false);
+    expect(store.get(TOKEN_KEY)).toBe(TOKEN);
   });
 
-  it('signOut clears the token when the server answers 500', async () => {
+  it('signOut keeps the token and enters logout-pending when the server answers 500', async () => {
     store.set(TOKEN_KEY, TOKEN);
     routes['GET /api/v1/me'] = async () => res({ user: USER });
     routes['DELETE /api/v1/auth/session'] = async () => res({}, 500);
@@ -260,8 +263,8 @@ describe('AuthProvider actions', () => {
     await act(async () => {
       await result.current.signOut();
     });
-    expect(store.has(TOKEN_KEY)).toBe(false);
-    expect(result.current.status).toBe('signed-out');
+    expect(store.get(TOKEN_KEY)).toBe(TOKEN);
+    expect(result.current.status).toBe('logout-pending');
   });
 
   it('a mid-session 401 signs out and flags sessionExpired', async () => {
@@ -349,5 +352,179 @@ describe('AuthProvider actions', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+});
+
+const PENDING_KEY = 'pingit.logout_pending';
+
+function deleteCalls() {
+  return fetchMock.mock.calls.filter(([, init]) => (init as RequestInit).method === 'DELETE');
+}
+
+async function mountSignedIn() {
+  store.set(TOKEN_KEY, TOKEN);
+  store.set(DEVICE_KEY, DEVICE_ID);
+  routes['GET /api/v1/me'] = async () => res({ user: USER });
+  const view = await mount();
+  await waitFor(() => expect(view.result.current.status).toBe('signed-in'));
+  return view;
+}
+
+describe('AuthProvider logout', () => {
+  it('a confirmed logout (204) clears the token and the marker, and removes the account', async () => {
+    routes['DELETE /api/v1/auth/session'] = async () => res(undefined, 204);
+    const { result } = await mountSignedIn();
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.status).toBe('signed-out');
+    expect(result.current.user).toBeNull();
+    expect(result.current.logoutFailed).toBe(false);
+    expect(store.has(TOKEN_KEY)).toBe(false);
+    expect(store.has(PENDING_KEY)).toBe(false);
+    expect(store.get(DEVICE_KEY)).toBe(DEVICE_ID);
+  });
+
+  // An HTTP 401 is included on purpose: a 401 does not prove the ownership was released.
+  it.each<[string, Handler]>([
+    ['a network error', async () => { throw new TypeError('offline'); }],
+    ['an aborted request (the timeout path surfaces as an abort)', async () => {
+      throw new DOMException('The operation was aborted.', 'AbortError');
+    }],
+    ['HTTP 500', async () => res({}, 500)],
+    ['HTTP 503', async () => res({}, 503)],
+    ['HTTP 401', async () => res({}, 401)],
+  ])('%s keeps the token and marker, hides the account, and enters logout-pending', async (_label, handler) => {
+    routes['DELETE /api/v1/auth/session'] = handler;
+    const { result } = await mountSignedIn();
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.status).toBe('logout-pending');
+    expect(result.current.logoutFailed).toBe(true);
+    expect(result.current.user).toBeNull();
+    expect(result.current.sessionExpired).toBe(false);
+    expect(store.get(TOKEN_KEY)).toBe(TOKEN);
+    expect(store.get(PENDING_KEY)).toBe('1');
+    expect(store.get(DEVICE_KEY)).toBe(DEVICE_ID);
+  });
+
+  it('while pending, account requests are refused without a network call', async () => {
+    routes['DELETE /api/v1/auth/session'] = async () => {
+      throw new TypeError('offline');
+    };
+    const { result } = await mountSignedIn();
+    await act(async () => {
+      await result.current.signOut();
+    });
+    const before = fetchMock.mock.calls.length;
+    await expect(result.current.authRequest('/api/v1/reminders')).rejects.toMatchObject({ kind: 'unauthorized' });
+    expect(fetchMock.mock.calls.length).toBe(before);
+  });
+
+  it('signIn for a different account is refused while pending, and no other token is stored', async () => {
+    routes['DELETE /api/v1/auth/session'] = async () => {
+      throw new TypeError('offline');
+    };
+    const { result } = await mountSignedIn();
+    await act(async () => {
+      await result.current.signOut();
+    });
+    const OTHER = { ...USER, id: '0a9b8c7d-6e5f-4a3b-8c2d-1e0f9a8b7c6d', email: 'other@example.com' };
+    await expect(result.current.signIn({ token: NEW_TOKEN, user: OTHER })).rejects.toBeInstanceOf(
+      PendingAccountMismatchError,
+    );
+    expect(store.get(TOKEN_KEY)).toBe(TOKEN);
+    expect(result.current.status).toBe('logout-pending');
+    expect(result.current.user).toBeNull();
+  });
+
+  it('retry uses the same token and device id, and clears only after a 204', async () => {
+    let attempts = 0;
+    routes['DELETE /api/v1/auth/session'] = async () => {
+      attempts += 1;
+      if (attempts === 1) throw new TypeError('offline');
+      return res(undefined, 204);
+    };
+    const { result } = await mountSignedIn();
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.status).toBe('logout-pending');
+
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.status).toBe('signed-out');
+    expect(store.has(TOKEN_KEY)).toBe(false);
+    expect(store.has(PENDING_KEY)).toBe(false);
+
+    const calls = deleteCalls();
+    expect(calls).toHaveLength(2);
+    for (const [, init] of calls) {
+      const headers = (init as { headers: Record<string, string> }).headers;
+      expect(headers.Authorization).toBe(`Bearer ${TOKEN}`);
+      expect(headers['X-Device-Id']).toBe(DEVICE_ID);
+    }
+  });
+
+  it('a second signOut while one is running joins it and sends one request', async () => {
+    const gate = deferred<void>();
+    routes['DELETE /api/v1/auth/session'] = async () => {
+      await gate.promise;
+      return res(undefined, 204);
+    };
+    const { result } = await mountSignedIn();
+    await act(async () => {
+      const first = result.current.signOut();
+      const second = result.current.signOut();
+      gate.resolve();
+      await Promise.all([first, second]);
+    });
+    await waitFor(() => expect(result.current.status).toBe('signed-out'));
+    expect(deleteCalls()).toHaveLength(1);
+  });
+
+  it('a restart while pending hides the account, makes no /me call, and retries the logout', async () => {
+    store.set(TOKEN_KEY, TOKEN);
+    store.set(DEVICE_KEY, DEVICE_ID);
+    store.set(PENDING_KEY, '1');
+    routes['DELETE /api/v1/auth/session'] = async () => res(undefined, 204);
+    const { result } = await mount();
+    await waitFor(() => expect(result.current.status).toBe('logout-pending'));
+    expect(result.current.user).toBeNull();
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.status).toBe('signed-out');
+    expect(store.has(TOKEN_KEY)).toBe(false);
+    expect(store.has(PENDING_KEY)).toBe(false);
+  });
+
+  it('an unreadable marker next to a token fails closed: pending, and no /me call', async () => {
+    store.set(TOKEN_KEY, TOKEN);
+    const original = secureStoreMock.getItemAsync.getMockImplementation();
+    secureStoreMock.getItemAsync.mockImplementation(async (key: string, options?: unknown) => {
+      if (key === PENDING_KEY) throw new Error('native read failure');
+      return original ? original(key, options) : null;
+    });
+    try {
+      const { result } = await mount();
+      await waitFor(() => expect(result.current.status).toBe('logout-pending'));
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(store.get(TOKEN_KEY)).toBe(TOKEN);
+    } finally {
+      if (original) secureStoreMock.getItemAsync.mockImplementation(original);
+    }
+  });
+
+  it('a stray marker without a token is removed at startup and the app starts signed out', async () => {
+    store.set(PENDING_KEY, '1');
+    const { result } = await mount();
+    await waitFor(() => expect(result.current.status).toBe('signed-out'));
+    expect(store.has(PENDING_KEY)).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 });

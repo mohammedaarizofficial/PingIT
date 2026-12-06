@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react-native';
 
 import { StyleSheet } from 'react-native';
-import { AccountServiceNotConnectedError, login, register } from '../src/auth/accountService';
+import { AccountError, login, register } from '../src/auth/accountService';
 import LoginScreen from '../src/features/auth/LoginScreen';
 import RegisterScreen from '../src/features/auth/RegisterScreen';
 import { Providers } from './helpers/Providers';
@@ -14,7 +14,10 @@ jest.mock('../src/auth/accountService', () => {
   return { ...actual, login: jest.fn(), register: jest.fn() };
 });
 jest.mock('../src/auth/AuthProvider', () => ({ useAuth: () => ({ signIn: mockSignIn }) }));
-jest.mock('expo-router', () => ({ router: { replace: (...args: unknown[]) => mockReplace(...args) } }));
+jest.mock('expo-router', () => ({
+  router: { replace: (...args: unknown[]) => mockReplace(...args), push: jest.fn() },
+  useLocalSearchParams: () => ({}),
+}));
 
 const loginMock = login as jest.Mock;
 const registerMock = register as jest.Mock;
@@ -80,13 +83,13 @@ describe('LoginScreen', () => {
     expect(screen.getByLabelText('Password').props.secureTextEntry).toBe(true);
   });
 
-  it('shows the not-connected message and clears the password after a failed attempt', async () => {
-    loginMock.mockRejectedValue(new AccountServiceNotConnectedError());
+  it('shows the unreachable message and clears the password after a failed attempt', async () => {
+    loginMock.mockRejectedValue(new AccountError('unreachable'));
     await render(<LoginScreen />, { wrapper: Providers });
     await fill('Email', 'a@b.co');
     await fill('Password', PASSWORD);
     await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
-    expect(await screen.findByText('Live sign-in is not connected yet.')).toBeTruthy();
+    expect(await screen.findByText('Could not reach the server. Check your connection and try again.')).toBeTruthy();
     expect(loginMock).toHaveBeenCalledWith({ email: 'a@b.co', password: PASSWORD });
     expect(screen.getByLabelText('Password').props.value).toBe('');
     expect(mockSignIn).not.toHaveBeenCalled();
@@ -101,7 +104,25 @@ describe('LoginScreen', () => {
     await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
     expect(await screen.findByText('Something went wrong. Please try again.')).toBeTruthy();
     expect(screen.queryByText(/server said/)).toBeNull();
-    expect(screen.queryByText('Live sign-in is not connected yet.')).toBeNull();
+    expect(screen.queryByText('Could not reach the server. Check your connection and try again.')).toBeNull();
+  });
+
+  it.each([
+    ['invalid_credentials', undefined, 'Email or password is incorrect.'],
+    ['validation', undefined, 'Check the details and try again.'],
+    ['rate_limited', 30, 'Too many attempts. Try again in 30 seconds.'],
+    ['rate_limited', undefined, 'Too many attempts. Try again later.'],
+    ['unreachable', undefined, 'Could not reach the server. Check your connection and try again.'],
+    ['unknown', undefined, 'Something went wrong. Please try again.'],
+  ] as const)('maps the %s failure (%s) to a safe message', async (reason, seconds, text) => {
+    loginMock.mockRejectedValue(new AccountError(reason, seconds));
+    await render(<LoginScreen />, { wrapper: Providers });
+    await fill('Email', 'a@b.co');
+    await fill('Password', PASSWORD);
+    await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByText(text)).toBeTruthy();
+    expect(mockSignIn).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Password').props.value).toBe('');
   });
 
   it('shows the busy state and guards against a double press', async () => {
@@ -119,7 +140,7 @@ describe('LoginScreen', () => {
     void fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
     expect(loginMock).toHaveBeenCalledTimes(1);
     await act(async () => {
-      reject(new AccountServiceNotConnectedError());
+      reject(new AccountError('unreachable'));
     });
     await waitFor(() => expect(screen.queryByTestId('loading-indicator')).toBeNull());
   });
@@ -185,12 +206,12 @@ describe('RegisterScreen', () => {
     expect(screen.getByLabelText('Display name').props.maxLength).toBe(100);
   });
 
-  it('shows the not-connected message, not the success message, and clears passwords', async () => {
-    registerMock.mockRejectedValue(new AccountServiceNotConnectedError());
+  it('shows the unreachable message, not the success message, and clears passwords', async () => {
+    registerMock.mockRejectedValue(new AccountError('unreachable'));
     await render(<RegisterScreen />, { wrapper: Providers });
     await fillValid();
     await fireEvent.press(screen.getByRole('button', { name: 'Create account' }));
-    expect(await screen.findByText('Live sign-in is not connected yet.')).toBeTruthy();
+    expect(await screen.findByText('Could not reach the server. Check your connection and try again.')).toBeTruthy();
     expect(screen.queryByText('If these details are valid, you can now sign in.')).toBeNull();
     expect(registerMock).toHaveBeenCalledWith({ displayName: 'Alex', email: 'a@b.co', password: PASSWORD });
     expect(screen.getByLabelText('Password').props.value).toBe('');

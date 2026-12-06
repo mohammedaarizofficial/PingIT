@@ -5,7 +5,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function parseUser(value: unknown): User | null {
+export function parseUser(value: unknown): User | null {
   if (!isRecord(value)) return null;
   const { id, email, display_name, timezone, locale, reminder_device_id } = value;
   if (

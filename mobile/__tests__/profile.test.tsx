@@ -50,9 +50,9 @@ describe('ProfileScreen', () => {
   it('shows the signed-out landing with Log in and Create account', async () => {
     auth({});
     await render(<ProfileScreen />, { wrapper: Providers });
-    expect(screen.getByText('Sign in to PingIT')).toBeTruthy();
+    expect(screen.getByText("You're using PingIT as a guest")).toBeTruthy();
     expect(
-      screen.getByText('Signing in gives you access to your personal reminders and account features.'),
+      screen.getByText('You can keep exploring without an account. Log in or create one to keep your own reminders.'),
     ).toBeTruthy();
     await fireEvent.press(screen.getByRole('button', { name: 'Log in' }));
     expect(mockPush).toHaveBeenLastCalledWith('/login');

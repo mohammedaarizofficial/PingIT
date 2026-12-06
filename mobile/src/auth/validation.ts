@@ -9,7 +9,8 @@ const EMAIL_MAX_CHARACTERS = 254;
 
 export type EmailError = 'required' | 'invalid';
 export type LoginPasswordError = 'required';
-export type NewPasswordError = 'required' | 'tooShort' | 'tooLong';
+export type NewPasswordError = 'required' | 'invalidCharacters' | 'tooShort' | 'tooLong';
+export type ResetTokenError = 'required';
 export type ConfirmError = 'mismatch';
 export type DisplayNameError = 'required' | 'tooLong';
 
@@ -40,12 +41,21 @@ export function validateLoginPassword(value: string): LoginPasswordError | null 
   return value.length === 0 ? 'required' : null;
 }
 
-/** Minimum 12 characters, maximum 1024 bytes of UTF-8, no composition rules. Never trimmed. */
+/**
+ * Minimum 12 characters, maximum 1024 bytes of UTF-8, no composition rules. Never trimmed.
+ * NUL characters are rejected, as the server does (the check runs before the length checks).
+ */
 export function validateNewPassword(value: string): NewPasswordError | null {
   if (value.length === 0) return 'required';
+  if (value.includes('\u0000')) return 'invalidCharacters';
   if (characterLength(value) < PASSWORD_MIN_CHARACTERS) return 'tooShort';
   if (utf8ByteLength(value) > PASSWORD_MAX_BYTES) return 'tooLong';
   return null;
+}
+
+/** The emailed token must be present. Its exact format is checked by the server only. */
+export function validateResetToken(value: string): ResetTokenError | null {
+  return value.trim() === '' ? 'required' : null;
 }
 
 export function validateConfirmPassword(password: string, confirm: string): ConfirmError | null {

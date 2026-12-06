@@ -1,13 +1,14 @@
 {
   "expo": {
     "name": "PingIT",
-    "slug": "mobile",
+    "slug": "pingit",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "com.aarizzz.pingit"
     },
     "android": {
       "adaptiveIcon": {
@@ -29,8 +30,29 @@
         {
           "microphonePermission": "PingIT uses the microphone while you hold the mic button to record a reminder."
         }
+      ],
+      [
+        "expo-notifications",
+        {
+          "enableRemoteNotifications": false
+        }
+      ],
+      "expo-sqlite",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "PingIT uses your location on this phone to notice when you are near a place for a reminder. Your coordinates stay on your phone.",
+          "locationAlwaysAndWhenInUsePermission": "PingIT uses your location in the background to notice when you are near a place for a reminder, even when the app is closed. Your coordinates stay on your phone.",
+          "isIosBackgroundLocationEnabled": true
+        }
       ]
     ],
-    "scheme": "pingit"
+    "scheme": "pingit",
+    "extra": {
+      "eas": {
+        "projectId": "0ee9dcd7-3483-4466-a637-7eb79a5b589a"
+      }
+    },
+    "owner": "aarizzz"
   }
 }

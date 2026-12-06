@@ -12,7 +12,7 @@ import { colors, spacing } from '../../theme';
 export default function ProfileScreen() {
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
-  const { status, user, sessionExpired, storageReadFailed, retry, signOut } = useAuth();
+  const { status, user, sessionExpired, storageReadFailed, retry, signOut, pendingUserId } = useAuth();
   const [signingOut, setSigningOut] = useState(false);
 
   const handleSignOut = async () => {
@@ -44,6 +44,34 @@ export default function ProfileScreen() {
         </View>
       </Card>
     );
+  } else if (status === 'logout-pending') {
+    // The previous account is not rendered here. Retry calls signOut again (same logout, no duplicate).
+    body = (
+      <Card>
+        <Text variant="heading">{t('auth.logoutPending.title')}</Text>
+        <Text tone="secondary" style={styles.message} accessibilityLiveRegion="polite">
+          {t('auth.logoutPending.message')}
+        </Text>
+        {pendingUserId && (
+          // Same-account recovery only: the login route shows the recovery form for the pending account.
+          <View style={styles.action}>
+            <Button
+              label={t('auth.logoutPending.signIn')}
+              onPress={() => router.push('/login')}
+              disabled={signingOut}
+            />
+          </View>
+        )}
+        <View style={styles.action}>
+          <Button
+            label={t('auth.logoutPending.retry')}
+            variant="secondary"
+            onPress={handleSignOut}
+            loading={signingOut}
+          />
+        </View>
+      </Card>
+    );
   } else if (status === 'signed-in' && user) {
     body = (
       <Card>
@@ -54,6 +82,9 @@ export default function ProfileScreen() {
           {user.display_name}
         </Text>
         <Text tone="secondary">{user.email}</Text>
+        <View style={styles.action}>
+          <Button label={t('devices.title')} variant="secondary" onPress={() => router.push('/devices')} />
+        </View>
         <View style={styles.action}>
           <Button
             label={t('profile.account.signOut')}

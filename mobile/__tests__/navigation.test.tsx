@@ -2,6 +2,7 @@ import { Slot } from 'expo-router';
 import { render, screen as rtlScreen } from '@testing-library/react-native';
 import { renderRouter, screen } from 'expo-router/testing-library';
 
+import { Providers } from './helpers/Providers';
 import TabsLayout from '../src/app/(tabs)/_layout';
 import HouseholdRoute from '../src/app/(tabs)/household';
 import HomeRoute from '../src/app/(tabs)/index';
@@ -9,8 +10,11 @@ import ProfileRoute from '../src/app/(tabs)/profile';
 import RemindersRoute from '../src/app/(tabs)/reminders';
 import RecordRoute from '../src/app/(tabs)/record';
 import DevHealthRoute from '../src/app/dev/health';
+import type { ReactNode } from 'react';
+
 import { colors } from '../src/theme';
 import { RecordingProvider } from '../src/features/record/RecordingProvider';
+import { DEMO_REMINDERS } from '../src/demo/reminderFixtures';
 import { RemindersProvider } from '../src/features/reminders/RemindersProvider';
 
 jest.mock('../src/auth/AuthProvider', () => ({
@@ -28,7 +32,7 @@ jest.mock('../src/auth/AuthProvider', () => ({
 
 const routes = {
   _layout: () => (
-    <RemindersProvider>
+    <RemindersProvider initialReminders={DEMO_REMINDERS}>
       <RecordingProvider>
         <Slot />
       </RecordingProvider>
@@ -94,7 +98,7 @@ describe('navigation (real expo-router test renderer)', () => {
 
   it('renders the placeholder at /profile', async () => {
     await renderRouter(routes, { initialUrl: '/profile' });
-    expect(screen.getByText('Sign in to PingIT')).toBeTruthy();
+    expect(screen.getByText("You're using PingIT as a guest")).toBeTruthy();
   });
 
   // In SDK 58, `href: null` hides a tab AND redirects its URL to the first route.
@@ -104,12 +108,18 @@ describe('navigation (real expo-router test renderer)', () => {
     expect(screen.getByText('Pick up groceries')).toBeTruthy();
   });
 
-  it.each([
-    [RemindersRoute, 'Reminders are coming soon.'],
-    [HouseholdRoute, 'Household sharing is coming soon.'],
-  ])('keeps the feature screen renderable', async (Screen, text) => {
-    await render(<Screen />);
-    expect(rtlScreen.getByText(text)).toBeTruthy();
+  it('keeps the household placeholder renderable', async () => {
+    await render(<HouseholdRoute />);
+    expect(rtlScreen.getByText('Household sharing is coming soon.')).toBeTruthy();
+  });
+
+  it('the Reminders tab renders its empty state inside the providers it needs', async () => {
+    await render(<RemindersRoute />, {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <Providers initialReminders={[]}>{children}</Providers>
+      ),
+    });
+    expect(rtlScreen.getByText('No reminders yet')).toBeTruthy();
   });
 
   it('wraps the dev-only link in a 44 px touch-target container', async () => {

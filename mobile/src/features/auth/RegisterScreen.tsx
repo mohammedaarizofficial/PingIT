@@ -3,7 +3,7 @@ import { useRef, useState } from 'react';
 import { Pressable, StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
 
-import { AccountServiceNotConnectedError, register } from '../../auth/accountService';
+import { register } from '../../auth/accountService';
 import {
   DISPLAY_NAME_MAX_CHARACTERS,
   validateConfirmPassword,
@@ -13,6 +13,7 @@ import {
 } from '../../auth/validation';
 import { Button, Input, Text } from '../../components/ui';
 import { sizes } from '../../theme';
+import { accountErrorMessage } from './accountMessages';
 import { AuthFormLayout } from './AuthFormLayout';
 import { PasswordField } from './PasswordField';
 
@@ -52,9 +53,11 @@ export default function RegisterScreen() {
       password: pass
         ? pass === 'required'
           ? t('auth.validation.passwordRequired')
-          : pass === 'tooShort'
-            ? t('auth.validation.passwordTooShort')
-            : t('auth.validation.passwordTooLong')
+          : pass === 'invalidCharacters'
+            ? t('auth.validation.passwordInvalidCharacters')
+            : pass === 'tooShort'
+              ? t('auth.validation.passwordTooShort')
+              : t('auth.validation.passwordTooLong')
         : undefined,
       confirm: match ? t('auth.validation.confirmMismatch') : undefined,
     };
@@ -69,13 +72,7 @@ export default function RegisterScreen() {
       // Neutral copy: it never says whether the account is new or already existed.
       setStatus({ kind: 'success', text: t('auth.register.success') });
     } catch (e) {
-      setStatus({
-        kind: 'error',
-        text:
-          e instanceof AccountServiceNotConnectedError
-            ? t('auth.errors.notConnected')
-            : t('auth.errors.generic'),
-      });
+      setStatus({ kind: 'error', text: accountErrorMessage(t, e) });
     } finally {
       // Passwords are never kept after an attempt.
       setPassword('');
