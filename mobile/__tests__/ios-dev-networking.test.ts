@@ -5,13 +5,12 @@ import configFn from '../app.config';
 import { readApiConfig } from '../src/config/env';
 
 const root = path.join(__dirname, '..');
-const eas = JSON.parse(fs.readFileSync(path.join(root, 'eas.json'), 'utf8')) as {
-  build: Record<string, { env?: Record<string, string> }>;
+const EAS_TEXT = fs.readFileSync(path.join(root, 'eas.json'), 'utf8');
+const eas = JSON.parse(EAS_TEXT) as {
+  build: Record<string, { environment?: string; env?: Record<string, string> }>;
 };
-// RFC 1918 private IPv4 ranges. The test checks the SHAPE of the development origin, not a specific
-// machine's address, so a different developer's LAN address never breaks the suite.
-const PRIVATE_IPV4 =
-  /^(10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}|192\.168\.\d{1,3}\.\d{1,3})$/;
+// A private (RFC 1918) IPv4 address. eas.json must never contain one: a machine's LAN address is not committed.
+const PRIVATE_IPV4_ANYWHERE = /\b(10|172\.(1[6-9]|2\d|3[01])|192\.168)\.\d{1,3}\.\d{1,3}\b/;
 
 const staticConfig = {
   name: 'PingIT',
@@ -31,25 +30,45 @@ const resolve = (profile: string | undefined) => {
   }
 };
 
-describe('development API URL (EAS profile)', () => {
-  const devUrl = eas.build.development.env?.EXPO_PUBLIC_API_BASE_URL ?? '';
-
-  it('the development profile sets a plain-HTTP private-LAN origin on port 4000', () => {
-    expect(devUrl).not.toBe('');
-    const url = new URL(devUrl);
-    expect(url.protocol).toBe('http:');
-    expect(url.port).toBe('4000');
-    expect(url.pathname).toBe('/');
-    expect(url.hostname).toMatch(PRIVATE_IPV4);
+describe('EAS configuration (eas.json)', () => {
+  it('keeps the development, preview and production profiles', () => {
+    expect(Object.keys(eas.build).sort()).toEqual(['development', 'preview', 'production']);
   });
 
-  it.each(['preview', 'production'])('does not set a LAN URL in the %s profile', (profile) => {
+  it('the development profile uses the EAS development environment', () => {
+    expect(eas.build.development.environment).toBe('development');
+  });
+
+  it('the development profile does not commit an API origin; it comes from the EAS environment variable', () => {
+    expect(eas.build.development.env?.EXPO_PUBLIC_API_BASE_URL).toBeUndefined();
+  });
+
+  it('eas.json contains no network address (no URL and no private IPv4 literal)', () => {
+    expect(EAS_TEXT).not.toMatch(/https?:\/\//);
+    expect(EAS_TEXT).not.toMatch(PRIVATE_IPV4_ANYWHERE);
+  });
+
+  it('keeps the demo flag in the development profile only', () => {
+    expect(eas.build.development.env?.EXPO_PUBLIC_DEMO_FIXTURES).toBe('true');
+    expect(eas.build.preview.env).toBeUndefined();
+    expect(eas.build.production.env).toBeUndefined();
+  });
+
+  it.each(['preview', 'production'])('the %s profile sets no API origin and no environment', (profile) => {
     expect(eas.build[profile]?.env?.EXPO_PUBLIC_API_BASE_URL).toBeUndefined();
+    expect(eas.build[profile]?.environment).toBeUndefined();
+  });
+});
+
+describe('local development origin (mobile/.env workflow)', () => {
+  it('is documented in .env.example and is not read from eas.json', () => {
+    const example = fs.readFileSync(path.join(root, '.env.example'), 'utf8');
+    expect(example).toMatch(/^EXPO_PUBLIC_API_BASE_URL=/m);
+    expect(EAS_TEXT).not.toContain('EXPO_PUBLIC_API_BASE_URL');
   });
 
-  it('the configured origin is accepted by the app’s own URL validator', () => {
-    const result = readApiConfig(devUrl);
-    expect(result).toEqual({ ok: true, baseUrl: new URL(devUrl).origin });
+  it('an origin of the documented form is accepted by the app’s URL validator', () => {
+    expect(readApiConfig('http://example.test:4000')).toEqual({ ok: true, baseUrl: 'http://example.test:4000' });
   });
 });
 

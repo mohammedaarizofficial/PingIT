@@ -56,8 +56,9 @@ no code. "Verified on device" appears only where a physical test has been record
 
 **Known conflicts and open decisions (not resolved here):**
 - `docs/module-1-authentication.md` §25 now records the reminder ownership model (updated 2026-12-08). The earlier
-  shared-list statement is superseded. One open decision remains: whether development-only demo reminders should be shown
-  in authenticated scopes.
+  shared-list statement is superseded. The demo separation rule is now decided (demo reminders are visible only in the
+  guest/demo experience). The current source still shows the demo overlay in authenticated scopes in development builds,
+  so the rule is not yet implemented in code.
 - Notification text shows the reminder title on the lock screen. Confirm this privacy choice.
 - `mobile/eas.json` contains a machine-specific LAN address. It is not committed.
 - The backend idempotent logout and the mobile recovery flow depend on backend changes that are not yet committed.

@@ -371,7 +371,16 @@ These items were implemented on the mobile side after the approved plan above. T
 
 Implementation note: the local reminder store keys every row by scope, and every read, update and delete is restricted to the requested scope.
 
-**Open decision (not yet resolved).** In development builds, demo reminders are displayed alongside any scope's reminders, including a signed-in account's. They are not stored under the account, but the display can appear to mix them. Decide whether demo reminders should be shown only in the guest scope.
+**Official product rule: demo reminder separation (decided 2026-12-08).**
+- Guest reminders remain local to the device.
+- Demo reminders are visible only in the guest/demo experience.
+- Demo reminders are always labelled "Demo data".
+- Authenticated users see only their own account's reminders.
+- Demo reminders must never appear mixed with authenticated reminders.
+- Guest and demo reminders never sync to the backend.
+- Authentication must never merge guest or demo reminders into an account.
+
+**Implementation status of this rule.** The rule is documented here. The current source does not yet fully implement it: in development builds the demo overlay is shown in any persistent scope, including a signed-in account's (`mobile/src/features/reminders/RemindersProvider.tsx`). That is a known deviation. Removing it is a separate source change, not part of this documentation decision.
 
 **Demo fixture gating.** The demo reminders are shown only when the build sets `EXPO_PUBLIC_DEMO_FIXTURES=true` and the bundle is a development build (`__DEV__`). The development EAS profile is the only profile that sets the flag. Demo reminders are labelled "Demo data" wherever they appear. See `mobile/src/demo/config.ts`.
 
@@ -379,4 +388,4 @@ Implementation note: the local reminder store keys every row by scope, and every
 
 **Device management (slice B, mobile).** Signed-in users can list their active devices, open a device's details, refresh the current device's details, designate the reminder device, and remove other devices after a confirmation. The current device has no remove action; it offers log-out instead. Device data is keyed to the signed-in account and is not kept after sign-out. Login and device-detail updates report the same generic model description and never a personal device name.
 
-**Development networking.** The `development` EAS profile sets the development API origin (`EXPO_PUBLIC_API_BASE_URL`). `app.config.ts` adds an iOS App Transport Security local-networking exception only for that profile. Preview and production builds do not get the exception and do not set the development origin.
+**Development networking.** The development API origin (`EXPO_PUBLIC_API_BASE_URL`) is never committed. Local iPhone development reads it from the git-ignored `mobile/.env` (copy `.env.example`). EAS builds of the `development` profile read it from the EAS environment variable `EXPO_PUBLIC_API_BASE_URL` in the `development` environment, which the `eas.json` profile selects with `"environment": "development"`. `app.config.ts` adds an iOS App Transport Security local-networking exception only for the development profile. Preview and production builds do not get the exception and do not set the development origin.
