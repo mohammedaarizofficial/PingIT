@@ -3,7 +3,7 @@ import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { DEMO_REMINDERS } from '../../src/demo/reminderFixtures';
 import { RecordingProvider } from '../../src/features/record/RecordingProvider';
-import { RemindersProvider } from '../../src/features/reminders/RemindersProvider';
+import { RemindersProvider, type RemindersExperience } from '../../src/features/reminders/RemindersProvider';
 import type { Reminder } from '../../src/types/reminders';
 
 const metrics = {
@@ -18,13 +18,16 @@ const metrics = {
 export function Providers({
   children,
   initialReminders = DEMO_REMINDERS,
+  experience,
 }: {
   children: ReactNode;
   initialReminders?: readonly Reminder[];
+  /** Omit for the guest experience (memory mode default). Pass `account` or `hidden` to test those. */
+  experience?: RemindersExperience;
 }) {
   return (
     <SafeAreaProvider initialMetrics={metrics}>
-      <RemindersProvider initialReminders={initialReminders}>
+      <RemindersProvider initialReminders={initialReminders} experience={experience}>
         <RecordingProvider>{children}</RecordingProvider>
       </RemindersProvider>
     </SafeAreaProvider>

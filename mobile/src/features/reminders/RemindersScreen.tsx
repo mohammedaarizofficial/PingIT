@@ -70,6 +70,11 @@ export default function RemindersScreen() {
         testID={`reminder-row-${reminder.id}`}
         style={[styles.row, selected && styles.selected]}
       >
+        {reminder.source === 'demo' && (
+          <Text variant="caption" tone="accent" testID="demo-badge">
+            {t('home.demo.badge')}
+          </Text>
+        )}
         <Text variant="heading">{reminder.title}</Text>
         <Text tone="secondary" style={styles.due}>
           {reminder.dueAt

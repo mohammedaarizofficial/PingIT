@@ -8,18 +8,33 @@ import { createSqliteReminderStore, type ReminderStore } from './reminderStore';
 /**
  * The reminder list the screens use.
  *
+ * Experience (who may see what):
+ * - `guest`: the local guest list and the demo fixtures.
+ * - `account`: only the signed-in account's own reminders. Demo fixtures are never shown.
+ * - `hidden`: nothing is shown and nothing can be changed (pending logout, or no resolved session).
+ *   An explicit `hidden` or `account` never falls back to guest.
+ *
  * Persistent mode (`scope` given): the reminders of that scope are read from the local database and
  * every change is written there first. A scope is `guest` or a signed-in user id, and a reminder from
- * one scope is never visible in another. `scope: null` shows nothing and changes nothing.
+ * one scope is never visible in another. `scope: null` is hidden.
  *
- * Memory mode (no `scope`): the list lives in memory only. Tests and previews use it.
+ * Memory mode (no `scope`): the list lives in memory only. With no explicit experience it is the guest
+ * experience, so tests and previews see the demo fixtures.
  *
- * Demo fixtures (`initialReminders`) are never stored. They stay in memory and can be shown in any
- * persistent scope when the build enables them.
+ * Demo fixtures (`initialReminders`) are never stored or synced. They live in memory. Their edits last
+ * for the current guest session and reset to the original fixtures when `sessionId` changes (sign-out).
  *
  * `ready` is false until the reminders of the current scope have loaded. Notification reconciliation
  * waits for it, so a launch cannot cancel notifications for reminders that have not been read yet.
  */
+
+export type RemindersExperience = 'guest' | 'account' | 'hidden';
+
+/** The experience a persistent scope gets by default: guest, an account, or hidden (null). */
+export function experienceFor(scope: string | null): RemindersExperience {
+  if (scope === null) return 'hidden';
+  return scope === 'guest' ? 'guest' : 'account';
+}
 
 const MEMORY_SCOPE = '\u0000memory';
 
@@ -53,16 +68,23 @@ export function RemindersProvider({
   initialReminders = [],
   scope,
   store,
+  experience,
+  sessionId = 0,
 }: {
   children: ReactNode;
-  /** Demo fixtures, shown in memory only. */
+  /** Demo fixtures, shown in memory only, and only in the guest experience. */
   initialReminders?: readonly Reminder[];
   /** The data scope. Omit for memory mode. */
   scope?: string | null;
   /** Override for tests. Defaults to the app database. */
   store?: ReminderStore;
+  /** Who is looking. Defaults to the experience of `scope` (guest in memory mode). */
+  experience?: RemindersExperience;
+  /** Changes when the user signs out. A change resets the demo fixtures to their originals. */
+  sessionId?: number;
 }) {
   const persistent = scope !== undefined;
+  const resolved: RemindersExperience = experience ?? (scope === undefined ? 'guest' : experienceFor(scope));
   const key = persistent ? scope : MEMORY_SCOPE; // null means "show nothing"
   const reminderStore = useMemo<ReminderStore | null>(() => {
     if (!persistent) return null;
@@ -70,6 +92,12 @@ export function RemindersProvider({
   }, [persistent, store]);
 
   const [demo, setDemo] = useState<readonly Reminder[]>(initialReminders);
+  const [demoSession, setDemoSession] = useState(sessionId);
+  if (sessionId !== demoSession) {
+    // Sign-out: the demo fixtures return to their originals. Derived state, set during render.
+    setDemoSession(sessionId);
+    setDemo(initialReminders);
+  }
   const [loaded, setLoaded] = useState<Loaded>({ scope: MEMORY_SCOPE, list: [] });
   const loadedRef = useRef(loaded);
   useEffect(() => {
@@ -96,16 +124,16 @@ export function RemindersProvider({
   const ready = !persistent || scope === null || (loaded.scope === scope && loaded.list !== null);
   // Memoised: consumers (notification sync) depend on this array's identity.
   const visible = useMemo<readonly Reminder[]>(() => {
-    if (persistent && scope === null) return [];
+    if (resolved === 'hidden' || (persistent && scope === null)) return [];
     const userList = ready && loaded.scope === key ? (loaded.list ?? []) : [];
-    return [...userList, ...demo];
-  }, [persistent, scope, ready, loaded, key, demo]);
+    return resolved === 'guest' ? [...userList, ...demo] : userList;
+  }, [resolved, persistent, scope, ready, loaded, key, demo]);
 
   /** Applies a change to a user reminder, persisting it first. Other scopes are never touched. */
   const changeUser = useCallback(
     (id: string, change: (reminder: Reminder) => Reminder | null) => {
       const current = loadedRef.current;
-      if (key === null || current.scope !== key || !current.list) return;
+      if (resolved === 'hidden' || key === null || current.scope !== key || !current.list) return;
       const target = current.list.find((r) => r.id === id);
       if (!target) return;
       const next = change(target);
@@ -126,12 +154,12 @@ export function RemindersProvider({
       const write = next === null ? reminderStore.remove(scope, id) : reminderStore.update(scope, next);
       write.then(() => apply(next)).catch(() => undefined); // a failed write leaves the list as it was
     },
-    [key, persistent, reminderStore, scope],
+    [resolved, key, persistent, reminderStore, scope],
   );
 
   const addReminder = useCallback(
     (draft: ReminderDraft) => {
-      if (!ready || key === null) return;
+      if (!ready || key === null || resolved === 'hidden') return;
       const reminder: Reminder = {
         id: newReminderId(),
         title: draft.title,
@@ -151,23 +179,29 @@ export function RemindersProvider({
         .then(commit)
         .catch(() => undefined);
     },
-    [key, persistent, ready, reminderStore, scope],
+    [key, persistent, ready, reminderStore, resolved, scope],
+  );
+
+  // Demo rows can only be changed while they are visible (the guest experience). Their edits are in memory.
+  const isVisibleDemo = useCallback(
+    (id: string) => resolved === 'guest' && demo.some((r) => r.id === id),
+    [resolved, demo],
   );
 
   const toggleCompleted = useCallback(
     (id: string) => {
-      if (demo.some((r) => r.id === id)) {
+      if (isVisibleDemo(id)) {
         setDemo((current) => current.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r)));
         return;
       }
       changeUser(id, (r) => ({ ...r, completed: !r.completed }));
     },
-    [demo, changeUser],
+    [isVisibleDemo, changeUser],
   );
 
   const completeReminder = useCallback(
     (id: string) => {
-      if (demo.some((r) => r.id === id)) {
+      if (isVisibleDemo(id)) {
         // Returns the same array when nothing changes, so consumers keep their reference.
         setDemo((current) =>
           current.some((r) => r.id === id && !r.completed)
@@ -178,29 +212,29 @@ export function RemindersProvider({
       }
       changeUser(id, (r) => (r.completed ? r : { ...r, completed: true }));
     },
-    [demo, changeUser],
+    [isVisibleDemo, changeUser],
   );
 
   const deleteReminder = useCallback(
     (id: string) => {
-      if (demo.some((r) => r.id === id)) {
+      if (isVisibleDemo(id)) {
         setDemo((current) => current.filter((r) => r.id !== id));
         return;
       }
       changeUser(id, () => null);
     },
-    [demo, changeUser],
+    [isVisibleDemo, changeUser],
   );
 
   const updateDueAt = useCallback(
     (id: string, dueAt: string | null) => {
-      if (demo.some((r) => r.id === id)) {
+      if (isVisibleDemo(id)) {
         setDemo((current) => current.map((r) => (r.id === id ? { ...r, dueAt } : r)));
         return;
       }
       changeUser(id, (r) => (r.dueAt === dueAt ? r : { ...r, dueAt }));
     },
-    [demo, changeUser],
+    [isVisibleDemo, changeUser],
   );
 
   const value = useMemo(
@@ -221,6 +255,9 @@ export function RemindersProvider({
 /**
  * The app's reminder list, scoped to the current account. A pending logout shows nothing. While the
  * session is loading or unreachable, the previous scope is kept. Must sit inside `AuthProvider`.
+ *
+ * A transition into the guest scope from an account, or from a pending logout, is a sign-out. It advances
+ * `sessionId`, which resets the demo fixtures.
  */
 export function ScopedRemindersProvider({
   children,
@@ -231,12 +268,20 @@ export function ScopedRemindersProvider({
 }) {
   const { status, user } = useAuth();
   const next = scopeFor(status, user?.id);
-  // Hidden (null) until the first resolved state. Later loading or unreachable states keep the scope.
-  // Derived state: the scope is stored when it changes, during render, so no effect sets state.
-  const [scope, setScope] = useState<string | null>(null);
-  if (next !== undefined && next !== scope) setScope(next);
+  // Null (hidden) until the first resolved state. Later loading or unreachable states keep the scope.
+  // Derived state: stored during render when it changes, so no effect sets state.
+  const [current, setCurrent] = useState<{ scope: string | null; session: number }>({ scope: null, session: 0 });
+  if (next !== undefined && next !== current.scope) {
+    const signedOut = next === 'guest' && current.scope !== 'guest';
+    setCurrent({ scope: next, session: signedOut ? current.session + 1 : current.session });
+  }
   return (
-    <RemindersProvider initialReminders={initialReminders} scope={scope}>
+    <RemindersProvider
+      initialReminders={initialReminders}
+      scope={current.scope}
+      experience={experienceFor(current.scope)}
+      sessionId={current.session}
+    >
       {children}
     </RemindersProvider>
   );

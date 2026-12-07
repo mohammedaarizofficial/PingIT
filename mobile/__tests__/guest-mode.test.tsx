@@ -64,12 +64,16 @@ describe('guest mode on Home', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/register');
   });
 
-  it('a signed-in user sees no guest card; any demo data is still labelled', async () => {
+  it('a signed-in user sees no guest card, and never sees demo reminders, badges or the demo notice', async () => {
     setBuild(DEMO_BUILD);
     mockAuth = { status: 'signed-in' };
-    await render(<HomeScreen />, { wrapper: Providers });
+    await render(<HomeScreen />, {
+      wrapper: (p) => <Providers {...p} initialReminders={DEMO_REMINDERS} experience="account" />,
+    });
     expect(screen.queryByTestId('guest-card')).toBeNull();
-    expect(screen.getAllByTestId('demo-badge').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('demo-notice')).toBeNull();
+    expect(screen.queryAllByTestId('demo-badge')).toHaveLength(0);
+    expect(screen.queryByText(DEMO_REMINDERS[0].title)).toBeNull();
   });
 
   it('without an auth provider (tests, previews), Home shows no guest card', async () => {
