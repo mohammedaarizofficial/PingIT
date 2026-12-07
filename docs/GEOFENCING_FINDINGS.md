@@ -1,6 +1,8 @@
 # Geofencing feasibility findings (Location Feasibility Gate)
 
-Status: **NOT PASSED. Not yet tested on a physical iPhone.**
+Status (updated 2026-12-08): **Core physical entry and notification checks observed on an iPhone 15 (test report
+7 December 2026, section 11). Formal gate sign-off NOT given.** The approved criteria in section 3 are not all
+confirmed (see section 11.3). The Location Feasibility Gate has not been passed.
 
 No result in this document is a feasibility result. The gate can pass only after the physical-device
 test matrix in section 7 has been run and the results recorded here. Nothing has been verified on hardware.
@@ -134,3 +136,69 @@ entitlements. Record the result in section 6.
 - Pending: the Mac prebuild check (section 6), and the device matrix in section 7.
 - A pass may be recorded only if every criterion in section 3 is met on the physical iPhone, and the results are
   entered in section 7 and approved by the project owner.
+
+## 11. Physical iOS test report — 7 December 2026
+
+Recorded 2026-12-08 from the tester's notes. Device: **iPhone 15**. The development build was installed and
+launched successfully. Coordinates are not recorded in this document, in line with the privacy rule in the roadmap.
+
+### 11.1 Verified results
+
+These were observed on the physical device.
+
+1. The iOS development build installed and launched.
+2. Foreground location permission granted.
+3. Background location ("Always") permission granted.
+4. Notification permission granted.
+5. Five geofence regions registered successfully.
+6. Each test region used a 150 m radius.
+7. Outdoor GPS distance checks updated correctly.
+8. Entry events produced local notifications:
+   - spike-3 at 18:48:23
+   - spike-4 at 18:58:13 and 19:06:00
+   - spike-2 at 20:07:13
+9. Entry notifications were received from **three distinct regions** (spike-2, spike-3 and spike-4).
+10. A spike-4 entry notification was received while the iPhone was **locked** and the app was **backgrounded**.
+    The app was not force-quit.
+
+### 11.2 Observations
+
+- Indoor distance readings did not reliably update. Indoor distance checks are not a reliable reading in this spike.
+- The spike-4 region produced two entry notifications, at 18:58:13 and 19:06:00. The second is not explained by the
+  test notes. Treat it as an observation to investigate, not as a defect.
+- The notification times are the times recorded at delivery. Entry times, walk start times and walk distances
+  were not recorded, so the latency of each entry cannot be calculated from this report.
+
+### 11.3 Untested or not confirmed
+
+These are not claimed as passed.
+
+| Approved criterion (section 3) | Status | Reason |
+|---|---|---|
+| Five-minute entry threshold | **Not conclusively verified** | Walk start times were not recorded, so entry latency cannot be calculated. |
+| Three successful entries out of three trials, across at least three distinct regions | **Not confirmed as stated** | Three distinct regions produced entries. The trial protocol (starting distance, walk distance, one walk per trial) and the miss count are not recorded. Under the approved rule, any missed entry fails the gate. |
+| Start at least 250 m outside the target region | **Not recorded** | Starting distance not documented. |
+| Walk at least 50 m inside the region | **Not recorded** | Walk distance not documented. |
+| Exit events detected | **Not tested** | Not reported. |
+| Background operation with the phone locked | **Verified for one entry (spike-4)** | One locked-and-backgrounded entry notification was received. Repeated trials are needed to cover the criterion. |
+| Notification permission and location permission handling | **Partially verified** | Permissions granted. Denial and revocation handling not tested. |
+
+### 11.4 Termination, reboot and other deferred items
+
+- **Force-quit and swipe-away:** not tested as a pass/fail condition. Documented iOS limitation (C3).
+- **Reboot:** not tested. Observation only, not a mandatory pass condition (C4).
+- **Recovery after iOS-initiated termination:** not tested. Best effort (C5).
+- **Android:** not tested. Remains [V] (C9).
+- **Offline behaviour:** not tested. Deferred (C8).
+- **Region refresh and the 20-region limit:** not tested. Deferred (C6).
+- **Notification actions (Done / Snooze / I'll get it):** not tested. Deferred (C7).
+
+### 11.5 What this allows and does not allow
+
+- Allowed: the core entry and notification path has been observed on a physical iPhone, across three regions, with one
+  locked and backgrounded entry confirmed.
+- Not allowed: a PASS of the gate, a claim that the five-minute threshold was met, or a claim that force-quit, reboot,
+  Android, offline or region-refresh behaviour has passed.
+- To reach a formal PASS, the project owner must confirm the trial log: for each trial, the walk start time, the
+  starting and walking distances, the entry time, and any miss. Exit events, the locked-phone trials, and the
+  permission denial case must then be recorded in section 7.

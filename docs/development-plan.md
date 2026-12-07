@@ -23,8 +23,8 @@ This plan reorganises the roadmap's Phases 0-8 into ten modules. It does not cha
 | 4 | AI interpretation | Not started |
 | 5 | Households and members | Not started |
 | 6 | Assignments and claiming | Not started |
-| Gate | Location Feasibility Gate (immediately before Module 7) | Not started |
-| 7 | Location reminders | Not started (blocked until the gate passes) |
+| Gate | Location Feasibility Gate (immediately before Module 7) | Core iOS checks observed 2026-12-07; formal sign-off pending (`GEOFENCING_FINDINGS.md` section 11) |
+| 7 | Location reminders | Not started (blocked until formal gate sign-off) |
 | 8 | Offline and real-time sync | Not started |
 | 9 | Reliability and hardening | Not started |
 
@@ -351,7 +351,7 @@ Concurrency suite run repeatedly with results recorded (not assumed); the unique
 
 ## MODULE 7 — LOCATION REMINDERS
 
-**Status:** Not started. **Blocked:** no location-reminder implementation, backend or mobile, begins until the Location Feasibility Gate passes.
+**Status:** Not started. **Blocked:** no location-reminder implementation, backend or mobile, begins until formal sign-off of the Location Feasibility Gate. Core iOS entry and notification checks were observed on 7 December 2026 (`docs/GEOFENCING_FINDINGS.md` section 11). The gate is not passed. The iOS spike in `mobile/spikes/geofence/` is throwaway and is not production geofencing.
 
 ### 1. Goal
 Location-based reminders fire as local notifications near a chosen place or any nearby place of a category, with precise location never leaving the device.

@@ -359,7 +359,19 @@ Not run. To be recorded per step in `docs/module-1-record.md`.
 
 These items were implemented on the mobile side after the approved plan above. They are recorded here so the scope documentation matches the code.
 
-**Guest-first access (product decision, 2026-12-05).** Users can open PingIT and explore it without registering or logging in. Registration and login stay available as optional actions. Guest mode never calls the authentication endpoints or device endpoints on its own, and it never forces sign-in. A guest sees a guest notice on Home with optional log-in and create-account actions. Signing out or an expired session returns the user to guest mode. Before Module 2 adds server-backed reminders, the reminder list is local: a guest and a signed-in user see the same local list.
+**Guest-first access (product decision, 2026-12-05).** Users can open PingIT and explore it without registering or logging in. Registration and login stay available as optional actions. Guest mode never calls the authentication endpoints or device endpoints on its own, and it never forces sign-in. A guest sees a guest notice on Home with optional log-in and create-account actions. Signing out or an expired session returns the user to guest mode.
+
+**Reminder ownership model (agreed direction, recorded 2026-12-08; supersedes the earlier statement that guest and signed-in users share one local list).**
+1. **Guest reminders are stored locally.** They belong to the guest scope on this device. They are never sent to the backend.
+2. **Demo reminders are local-only.** They are kept in memory for development builds only, are never persisted, never synced, and are labelled "Demo data".
+3. **Authenticated reminders belong to the signed-in user.** Their scope is the user id. Each account sees only its own reminders. Before Module 2 adds server-backed reminders, they are also stored locally under that account's scope. Module 2 moves them to the server.
+4. **Guest and demo reminders never sync to the backend.** Only authenticated reminders are ever sent to the backend.
+5. **Authentication never merges guest or demo reminders into an account.** Signing in leaves the guest scope untouched and does not copy, move or claim its reminders. Each account's list is separate, so switching accounts shows only the other account's reminders. A pending logout shows no reminders. Any future "keep my guest reminders" action requires explicit user consent and is not part of the MVP.
+6. **Notifications follow the same scope.** Scheduled notifications belong to the scope they were created in. Switching scope cancels the other scope's notifications (see `docs/module-1-authentication.md` §25 and `mobile/src/notifications/`).
+
+Implementation note: the local reminder store keys every row by scope, and every read, update and delete is restricted to the requested scope.
+
+**Open decision (not yet resolved).** In development builds, demo reminders are displayed alongside any scope's reminders, including a signed-in account's. They are not stored under the account, but the display can appear to mix them. Decide whether demo reminders should be shown only in the guest scope.
 
 **Demo fixture gating.** The demo reminders are shown only when the build sets `EXPO_PUBLIC_DEMO_FIXTURES=true` and the bundle is a development build (`__DEV__`). The development EAS profile is the only profile that sets the flag. Demo reminders are labelled "Demo data" wherever they appear. See `mobile/src/demo/config.ts`.
 

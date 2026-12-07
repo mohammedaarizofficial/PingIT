@@ -5,7 +5,7 @@ Status: **Revision 3 — portfolio scope** · Last updated 2026-11-27 (geofencin
 **Current status (2026-11-27)**
 - Previous Phase 0 (mobile feasibility PoC) has been **replaced by the Location Feasibility Gate** (below).
 - **Module 0A (application foundation): implemented and locally verified, not yet committed.** Health endpoint, Expo app scaffold, CI workflow. See `docs/module-0a-record.md`. Tests that were actually run are listed in that record.
-- **Location Feasibility Gate: not started.** G1–G6 have not been tested, and **no physical-device test results exist** in the repository.
+- **Location Feasibility Gate: iOS spike core checks observed; gate not passed (updated 2026-12-08).** A physical iPhone 15 test on 7 December 2026 observed five regions registered, entry notifications from three distinct regions, and one locked, backgrounded entry notification. The five-minute threshold, the 3/3 trial protocol, exit events and permission denial are not yet confirmed. Force-quit, reboot, recovery after iOS termination, offline, region refresh and notification actions are not passed and are recorded as observations or deferred under the decisions in `docs/GEOFENCING_FINDINGS.md`. Android remains [V]. Module 7 stays blocked until the project owner gives formal sign-off in `docs/GEOFENCING_FINDINGS.md`. Production geofencing is not implemented.
 - The gate must pass before Phase 5 (location reminders). It does **not** block Phases 1–4.
 - Platform: **iOS-first** (decision D20). The geofencing build route stays open until the gate approaches.
 - **Module 1 (authentication) plan approved 2026-11-27**, see `docs/module-1-authentication.md`. Not started.
@@ -125,6 +125,14 @@ Deliverable: **`docs/GEOFENCING_FINDINGS.md`** with a results table per question
 **Pass:** the pass criteria are agreed with you and written down **before** testing. As a minimum, a backgrounded app on a physical iPhone must deliver a local notification on entering a monitored test region (G1). You must approve the PASS result, including a fallback for every limitation found.
 
 **Fail:** Phase 5 does not start. Fix and retest, or bring a proposal (changed scope or approach, or a native module) for a separate decision; the gate must still pass.
+
+**Scope decisions (approved 2026-12-07, recorded in `docs/GEOFENCING_FINDINGS.md` section 2):** five regions for G1; the
+5-minute threshold and 3/3 entries across at least three regions for G1; force-quit, reboot and iOS-initiated termination
+recorded as observations or best effort for G2; G3, G4 and G5 deferred; G6 remains [V]. The G1–G6 questions above are
+unchanged.
+
+**Status (2026-12-08):** core physical entry and notification checks observed on an iPhone 15; the gate has not been passed
+and formal sign-off is pending. See `docs/GEOFENCING_FINDINGS.md` section 11.
 
 ## Phase 5: Location Reminders with Fixture Places
 - Places context: `Fixture` provider (curated JSON + `mix geo.places.generate`), category mappings, area cache, emulated 20-result cap + concurrent quadrant subdivision under Task.Supervisor, `FetchPlacesArea` worker.
