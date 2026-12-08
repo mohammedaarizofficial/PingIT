@@ -528,3 +528,74 @@ describe('AuthProvider logout', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 });
+
+describe('AuthProvider expired-session edge cases', () => {
+  it('HTTP 503 on /me is unreachable: the token is kept and the user is not signed out', async () => {
+    store.set(TOKEN_KEY, TOKEN);
+    routes['GET /api/v1/me'] = async () => res({ error: { code: 'service_unavailable' } }, 503);
+    const { result } = await mount();
+    await waitFor(() => expect(result.current.status).toBe('unreachable'));
+    expect(store.get(TOKEN_KEY)).toBe(TOKEN);
+    expect(result.current.user).toBeNull();
+    expect(result.current.sessionExpired).toBe(false);
+    expect(secureStoreMock.deleteItemAsync).not.toHaveBeenCalled();
+  });
+
+  it('HTTP 401 on /me clears only the token: the stored device ID is unchanged', async () => {
+    store.set(TOKEN_KEY, TOKEN);
+    store.set(DEVICE_KEY, DEVICE_ID);
+    routes['GET /api/v1/me'] = async () => res({ error: { code: 'unauthorized' } }, 401);
+    const { result } = await mount();
+    await waitFor(() => expect(result.current.status).toBe('signed-out'));
+    expect(result.current.sessionExpired).toBe(true);
+    expect(store.has(TOKEN_KEY)).toBe(false);
+    expect(store.get(DEVICE_KEY)).toBe(DEVICE_ID);
+    // Exactly one delete, and it is the token key.
+    expect(secureStoreMock.deleteItemAsync.mock.calls.map((call) => call[0])).toEqual([TOKEN_KEY]);
+  });
+
+  it('after an expired session, a relaunch with no token makes no /me call and stays signed out', async () => {
+    store.set(TOKEN_KEY, TOKEN);
+    store.set(DEVICE_KEY, DEVICE_ID);
+    routes['GET /api/v1/me'] = async () => res({ error: { code: 'unauthorized' } }, 401);
+
+    const first = await mount();
+    await waitFor(() => expect(first.result.current.status).toBe('signed-out'));
+    expect(first.result.current.sessionExpired).toBe(true);
+    await first.unmount();
+
+    // Simulated relaunch: same SecureStore contents, fresh provider.
+    fetchMock.mockClear();
+    const second = await mount();
+    await waitFor(() => expect(second.result.current.status).toBe('signed-out'));
+    expect(second.result.current.user).toBeNull();
+    // The expiry message is in-memory only, so it does not survive a relaunch.
+    expect(second.result.current.sessionExpired).toBe(false);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(store.has(TOKEN_KEY)).toBe(false);
+    expect(store.get(DEVICE_KEY)).toBe(DEVICE_ID);
+  });
+
+  it('a failed token delete after a 401 still ends the session; the token remains and the next launch repeats the 401 and clears it', async () => {
+    store.set(TOKEN_KEY, TOKEN);
+    routes['GET /api/v1/me'] = async () => res({ error: { code: 'unauthorized' } }, 401);
+    failure.delete = true;
+
+    const first = await mount();
+    await waitFor(() => expect(first.result.current.status).toBe('signed-out'));
+    // The delete was attempted and failed. Its error is swallowed by tryStorage.
+    expect(secureStoreMock.deleteItemAsync).toHaveBeenCalledWith(TOKEN_KEY, expect.anything());
+    expect(first.result.current.sessionExpired).toBe(true);
+    expect(store.get(TOKEN_KEY)).toBe(TOKEN);
+    await first.unmount();
+
+    // Next launch with storage working again: the stale token is sent once more, gets 401, and is cleared.
+    failure.delete = false;
+    fetchMock.mockClear();
+    const second = await mount();
+    await waitFor(() => expect(second.result.current.status).toBe('signed-out'));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(second.result.current.sessionExpired).toBe(true);
+    expect(store.has(TOKEN_KEY)).toBe(false);
+  });
+});
