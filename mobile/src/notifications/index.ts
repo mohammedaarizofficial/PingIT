@@ -51,8 +51,12 @@ export function cancelAllNotifications(): Promise<void> {
  * Entry point for geofencing. Call it when a monitored place is entered. It needs only the reminder
  * id and an opaque place id. It never receives or stores coordinates, and it never registers regions.
  */
-export function notifyGeofenceReminderEntered(reminderId: string, placeId: string): Promise<GeofenceOutcome> {
-  return scheduler.notifyGeofenceReminderEntered(reminderId, placeId);
+export function notifyGeofenceReminderEntered(
+  reminderId: string,
+  placeId: string,
+  source?: SchedulerContext,
+): Promise<GeofenceOutcome> {
+  return scheduler.notifyGeofenceReminderEntered(reminderId, placeId, source);
 }
 
 /** Routing data of a reminder notification, or null for anything else. */

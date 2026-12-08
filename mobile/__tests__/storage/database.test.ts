@@ -72,9 +72,17 @@ describe('SQLite schema migrations', () => {
     const db = await fixture.open();
 
     expect(await userVersion(db)).toBe(SCHEMA_VERSION);
-    expect(SCHEMA_VERSION).toBe(2);
+    expect(SCHEMA_VERSION).toBe(3);
     expect(await tableNames(db)).toEqual(
-      expect.arrayContaining(['reminders', 'scheduled_notifications', 'geofence_events', 'sync_state']),
+      expect.arrayContaining([
+        'reminders',
+        'scheduled_notifications',
+        'geofence_events',
+        'sync_state',
+        'geofence_regions',
+        'geofence_region_reminders',
+        'geofence_state',
+      ]),
     );
     expect(await columns(db, 'reminders')).toEqual(
       expect.arrayContaining([

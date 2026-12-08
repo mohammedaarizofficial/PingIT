@@ -72,6 +72,39 @@ const SYNC_FOUNDATION_SQL = `
   );
 `;
 
+/**
+ * Version 3: device-local geofence region state (M15B2). Additive only: no existing table or row is changed.
+ *
+ * - `geofence_regions`: one row per planned region (one place). Holds place data only: the place id,
+ *   provider, coordinates and categories (needed to re-match reminders without refetching), and the
+ *   effective radius. It never holds the user's own position.
+ * - `geofence_region_reminders`: which reminders a region serves, by reminder id only. Reminder content
+ *   stays in `reminders`.
+ * - `geofence_state`: small key/value bookkeeping, used for the snapshot of regions last applied to the OS.
+ */
+const GEOFENCE_REGIONS_SQL = `
+  CREATE TABLE IF NOT EXISTS geofence_regions (
+    region_id TEXT PRIMARY KEY NOT NULL,
+    place_id TEXT NOT NULL,
+    provider TEXT NOT NULL,
+    lat REAL NOT NULL,
+    lng REAL NOT NULL,
+    categories TEXT NOT NULL,
+    radius_m INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS geofence_region_reminders (
+    region_id TEXT NOT NULL,
+    reminder_id TEXT NOT NULL,
+    PRIMARY KEY (region_id, reminder_id)
+  );
+  CREATE INDEX IF NOT EXISTS geofence_region_reminders_reminder ON geofence_region_reminders (reminder_id);
+  CREATE TABLE IF NOT EXISTS geofence_state (
+    key TEXT PRIMARY KEY NOT NULL,
+    value TEXT NOT NULL
+  );
+`;
+
 type Migration = { readonly version: number; readonly up: (db: Db) => Promise<void> };
 
 /** Ordered schema versions. A version is recorded in `PRAGMA user_version` in the same transaction. */
@@ -85,6 +118,7 @@ export const MIGRATIONS: readonly Migration[] = [
       await db.runAsync("DELETE FROM reminders WHERE scope <> 'guest'");
     },
   },
+  { version: 3, up: (db) => db.execAsync(GEOFENCE_REGIONS_SQL) },
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;

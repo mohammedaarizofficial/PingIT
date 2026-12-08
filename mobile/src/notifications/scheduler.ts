@@ -59,8 +59,12 @@ export class NotificationScheduler {
    * place was entered. It never supplies coordinates. This method checks the reminder, applies the
    * cooldown, and delivers an immediate notification.
    */
-  notifyGeofenceReminderEntered(reminderId: string, placeId: string): Promise<GeofenceOutcome> {
-    return this.serial(() => this.geofenceNow(reminderId, placeId));
+  notifyGeofenceReminderEntered(
+    reminderId: string,
+    placeId: string,
+    source?: SchedulerContext,
+  ): Promise<GeofenceOutcome> {
+    return this.serial(() => this.geofenceNow(reminderId, placeId, source));
   }
 
   /** Cancels every stored notification. Used when no account scope is active (for example during sign-out). */
@@ -116,8 +120,9 @@ export class NotificationScheduler {
     await this.deps.store.pruneGeofenceEvents(reminders.map((r) => r.id));
   }
 
-  private async geofenceNow(reminderId: string, placeId: string): Promise<GeofenceOutcome> {
-    const { reminders, scope } = this.deps.context();
+  private async geofenceNow(reminderId: string, placeId: string, source?: SchedulerContext): Promise<GeofenceOutcome> {
+    // A background entry (headless launch) supplies its own reminders, because the React context is not mounted.
+    const { reminders, scope } = source ?? this.deps.context();
     if (scope === null) return { status: 'skipped', reason: 'no-scope' };
     const reminder = reminders.find((r) => r.id === reminderId);
     if (!reminder) return { status: 'skipped', reason: 'unknown-reminder' };

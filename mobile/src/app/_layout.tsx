@@ -7,6 +7,10 @@ import { DEMO_REMINDERS } from '../demo/reminderFixtures';
 import { RecordingProvider } from '../features/record/RecordingProvider';
 import { ScopedRemindersProvider } from '../features/reminders/RemindersProvider';
 import '../i18n';
+// Production geofence task (M15B3). Defined at module scope and NOT gated by the spike flag, so a background
+// region event finds it defined even on a headless launch, before any component mounts.
+import '../geofence/task';
+import { GeofenceSync } from '../geofence/GeofenceSync';
 import { NotificationSync } from '../notifications/NotificationSync';
 import { ReminderSyncTrigger } from '../sync/ReminderSyncTrigger';
 import { colors } from '../theme';
@@ -29,6 +33,7 @@ export default function RootLayout() {
       <ScopedRemindersProvider initialReminders={demoFixturesEnabled() ? DEMO_REMINDERS : []}>
         <RecordingProvider>
         <NotificationSync />
+        <GeofenceSync />
         <ReminderSyncTrigger />
         <StatusBar style="light" />
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>

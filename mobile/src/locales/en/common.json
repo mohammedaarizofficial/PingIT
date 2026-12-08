@@ -388,5 +388,16 @@
       "login": "Log in",
       "register": "Create account"
     }
+  },
+  "location": {
+    "permission": {
+      "title": "Location reminders need location access",
+      "message": "PingIT uses your location on this phone to notice when you are near a place for a reminder, even when the app is closed. Your coordinates stay on your phone.",
+      "enable": "Turn on location",
+      "open": "Open Settings"
+    },
+    "uncovered": {
+      "message": "Some location reminders have no nearby place yet, so they are not being watched."
+    }
   }
 }

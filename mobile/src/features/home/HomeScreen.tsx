@@ -15,6 +15,7 @@ import { useReminders } from '../reminders/RemindersProvider';
 import { writeFailureMessageKey } from '../reminders/writeMessages';
 import { DemoNotice, GuestCard } from './GuestCards';
 import { DeleteReminderModal } from './DeleteReminderModal';
+import { LocationReminderNotice } from './LocationReminderNotice';
 import { NotificationPermissionNotice } from './NotificationPermissionNotice';
 import { SearchField } from './SearchField';
 import { SwipeableReminderCard } from './SwipeableReminderCard';
@@ -88,6 +89,7 @@ export default function HomeScreen() {
       >
         {isGuest && <GuestCard />}
         <NotificationPermissionNotice />
+        <LocationReminderNotice />
         <Card testID="home-empty">
           <Text variant="heading">{isGuest ? t('home.guest.emptyTitle') : t('home.empty.title')}</Text>
           <Text tone="secondary" style={styles.emptyMessage}>
@@ -115,6 +117,7 @@ export default function HomeScreen() {
         <>
           {isGuest && <GuestCard />}
           <NotificationPermissionNotice />
+          <LocationReminderNotice />
           {hasDemo && <DemoNotice />}
           <SearchField value={query} onChangeText={setQuery} />
           {writeFailure && (
