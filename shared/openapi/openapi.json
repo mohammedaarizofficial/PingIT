@@ -325,6 +325,7 @@
         "additionalProperties": false,
         "properties": {
           "text": {
+            "description": "Free text, at most 500 graphemes after trimming. Line breaks (LF, CRLF or CR) and tabs are allowed, for a clarification as `Original: ...` followed by one or more `Answer: ...` lines. Other control characters, including NUL, are rejected with 422.",
             "maxLength": 500,
             "minLength": 1,
             "type": "string"
@@ -881,6 +882,66 @@
           "user"
         ],
         "title": "Session",
+        "type": "object"
+      },
+      "SyncItem": {
+        "description": "A live reminder (the Reminder object plus `change_seq`), or a tombstone with `deleted: true` and only `id`, `deleted_at`, `lock_version` and `change_seq`. A tombstone never carries `task` or `notes`.",
+        "properties": {
+          "change_seq": {
+            "minimum": 1,
+            "type": "integer"
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "deleted_at": {
+            "format": "date-time",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "type": "string"
+          },
+          "lock_version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "change_seq"
+        ],
+        "title": "SyncItem",
+        "type": "object"
+      },
+      "SyncResponse": {
+        "properties": {
+          "cursor": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "full_resync_required": {
+            "description": "`true` only when the requested cursor is above the sequence head. The page is then empty with `cursor: 0` and `has_more: false`, and the client must restart from cursor 0.",
+            "type": "boolean"
+          },
+          "has_more": {
+            "type": "boolean"
+          },
+          "reminders": {
+            "items": {
+              "$ref": "#/components/schemas/SyncItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "reminders",
+          "cursor",
+          "has_more",
+          "full_resync_required"
+        ],
+        "title": "SyncResponse",
         "type": "object"
       },
       "User": {
@@ -2025,6 +2086,74 @@
           }
         ],
         "summary": "Snooze a reminder",
+        "tags": [
+          "reminders"
+        ]
+      }
+    },
+    "/api/v1/sync": {
+      "get": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Requires the bearer token and `X-Device-Id`. Owner-scoped. With `cursor=0` returns the live reminders only. With a positive cursor returns the reminders changed after it, including tombstones, in ascending `change_seq` order. `cursor` in the response is the `change_seq` of the last returned row (or the request cursor when none is returned), never the server head. Gaps in `change_seq` are normal. A cursor above the sequence head is not an error: the response is HTTP 200 with `reminders: []`, `cursor: 0`, `has_more: false` and `full_resync_required: true`, and the client must restart from cursor 0. Otherwise `full_resync_required` is `false`.",
+        "operationId": "sync",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "maximum": 500,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SyncResponse"
+                }
+              }
+            },
+            "description": "A page of changes. `full_resync_required` is `false`, or `true` for the full-resync envelope returned when the cursor is above the sequence head."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid cursor or limit (`error.details` keyed `cursor` or `limit`)."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Incremental reminder sync",
         "tags": [
           "reminders"
         ]

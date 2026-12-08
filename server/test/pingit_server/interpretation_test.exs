@@ -103,6 +103,72 @@ defmodule PingitServer.InterpretationTest do
                Interpretation.interpret(user(), %{"text" => "Buy\u0000milk"})
     end
 
+    test "NUL and ESC are rejected before any provider call" do
+      for text <- ["Buy\u0000milk", "Buy\u001Bmilk", "Buy\u007Fmilk"] do
+        assert {:error, %Ecto.Changeset{valid?: false} = changeset} =
+                 Interpretation.interpret(user(), %{"text" => text})
+
+        assert {"contains characters that are not allowed", _} = changeset.errors[:text]
+      end
+
+      refute_received {:interpretation_request, _}
+    end
+
+    test "a 501-grapheme text is still rejected, and a 500-grapheme text is accepted" do
+      assert {:error, %Ecto.Changeset{valid?: false}} =
+               Interpretation.interpret(user(), %{"text" => String.duplicate("a", 501)})
+
+      FakeProvider.put_response({:ok, ready_location()})
+
+      assert {:ok, _} = Interpretation.interpret(user(), %{"text" => String.duplicate("a", 500)})
+    end
+
+    test "a newline-separated clarification passes validation and reaches the provider unchanged" do
+      text = "Original: Call Amaan tomorrow at 10 am\nAnswer: 10 AM"
+      FakeProvider.put_response({:ok, ready_location()})
+
+      assert {:ok, _} = Interpretation.interpret(user(), %{"text" => text})
+
+      assert Jason.decode!(request_sent().user)["request_text"] == text
+    end
+
+    test "several Answer lines are kept in order, one per line" do
+      text = "Original: Call the bank\nAnswer: Tomorrow\nAnswer: 10 AM"
+      FakeProvider.put_response({:ok, ready_location()})
+
+      assert {:ok, _} = Interpretation.interpret(user(), %{"text" => text})
+
+      assert Jason.decode!(request_sent().user)["request_text"] == text
+    end
+
+    test "CRLF and lone CR are normalised to LF before the provider call" do
+      FakeProvider.put_response({:ok, ready_location()})
+
+      assert {:ok, _} =
+               Interpretation.interpret(user(), %{
+                 "text" => "Original: Call\r\nAnswer: 10 AM\rDone"
+               })
+
+      assert Jason.decode!(request_sent().user)["request_text"] ==
+               "Original: Call\nAnswer: 10 AM\nDone"
+    end
+
+    test "tabs are allowed and passed through unchanged" do
+      FakeProvider.put_response({:ok, ready_location()})
+
+      assert {:ok, _} = Interpretation.interpret(user(), %{"text" => "Call\tAmaan"})
+
+      assert Jason.decode!(request_sent().user)["request_text"] == "Call\tAmaan"
+    end
+
+    test "surrounding whitespace and line breaks are trimmed" do
+      FakeProvider.put_response({:ok, ready_location()})
+
+      assert {:ok, _} = Interpretation.interpret(user(), %{"text" => "\n  Buy milk\r\n"})
+
+      assert Jason.decode!(request_sent().user)["request_text"] == "Buy milk"
+    end
+
     test "an invalid IANA timezone is rejected" do
       assert {:error, %Ecto.Changeset{valid?: false} = cs} =
                Interpretation.interpret(user(), %{

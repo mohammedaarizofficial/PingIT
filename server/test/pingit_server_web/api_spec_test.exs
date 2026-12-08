@@ -23,7 +23,8 @@ defmodule PingitServerWeb.ApiSpecTest do
     "/api/v1/reminders/interpret",
     "/api/v1/reminders/{id}",
     "/api/v1/reminders/{id}/complete",
-    "/api/v1/reminders/{id}/snooze"
+    "/api/v1/reminders/{id}/snooze",
+    "/api/v1/sync"
   ]
 
   @stale "shared/openapi/openapi.json is out of date. Regenerate it with: mix openapi.export"

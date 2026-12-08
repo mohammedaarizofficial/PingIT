@@ -145,6 +145,34 @@ defmodule PingitServerWeb.InterpretationControllerTest do
     end
   end
 
+  describe "clarification text over HTTP" do
+    test "a newline-separated Original/Answer request returns 200 and reaches the provider unchanged",
+         %{conn: conn} do
+      session = create_session()
+      FakeProvider.put_response({:ok, grocery()})
+      text = "Original: Call Amaan tomorrow at 10 a\nAnswer: 10 AM"
+
+      conn = post_text(conn, session, %{"text" => text, "timezone" => "Asia/Dubai"})
+
+      assert %{"interpretation" => _} = json_response(conn, 200)
+      assert_received {:interpretation_request, request}
+      assert Jason.decode!(request.user)["request_text"] == text
+    end
+
+    test "a NUL or ESC character still returns 422 with details keyed by text", %{conn: conn} do
+      session = create_session()
+
+      for text <- ["Original: Buy\u0000milk", "Original: Buy\u001Bmilk"] do
+        conn = post_text(conn, session, %{"text" => text})
+
+        assert %{"error" => %{"code" => "validation_failed", "details" => %{"text" => _}}} =
+                 json_response(conn, 422)
+      end
+
+      refute_received {:interpretation_request, _}
+    end
+  end
+
   describe "invalid requests" do
     test "422 for missing text", %{conn: conn} do
       session = create_session()

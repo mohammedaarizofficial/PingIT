@@ -8,7 +8,7 @@ This document is the human-readable contract. The canonical OpenAPI 3.0.3 docume
 ## 1. Conventions
 
 - Base `/api/v1`; JSON; `snake_case`; instants ISO-8601 UTC; wall-clock `"2026-12-01T18:00"` + `timezone`.
-- Headers: `Authorization: Bearer <session_token>` · `X-Device-Id` · `Idempotency-Key` (required on `complete` in Module 2, and on claim/release/assign in later modules; not used on PUT, PATCH, snooze or DELETE in Module 2; a missing required key returns `400 bad_request`) · `Accept-Language` (localised error messages via Gettext).
+- Headers: `Authorization: Bearer <session_token>` · `X-Device-Id` · `Idempotency-Key` (required on `complete` in Module 2, and on claim/release/assign in later modules; not used on PUT, PATCH, snooze or DELETE in Module 2; a missing required key returns `400 bad_request`) *[Superseded for the focused Module 2 MVP, 2026-12-08: no `Idempotency-Key` is required in Module 2. See the focused contract in section 4.]* · `Accept-Language` (localised error messages via Gettext).
 - Optimistic locking: `lock_version` on PATCH, PUT replacement of changed content, snooze and DELETE (a missing required `lock_version` returns `422 validation_failed`) → `409 conflict` with the current resource on mismatch.
 - `429` with `Retry-After` (ETS rate limiter).
 - `503` with `Retry-After: 1` for Module 2 lock or transaction timeouts (the retry hint is approved as an initial value, subject to load testing).
@@ -88,7 +88,7 @@ Device responses never include `user_id`, `push_token` or internal authenticatio
 
 ### MVP reminder endpoints (implemented)
 
-Status: **implemented and locally verified** for the MVP reminder domain (migration `20261201100001_create_reminders`). The Module 2 reminder design further down this section is **approved but deferred and not implemented in the MVP**.
+Status: **implemented and locally verified** for the MVP reminder domain (migration `20261201100001_create_reminders`). The Module 2 reminder design further down this section is **approved but deferred and not implemented in the MVP**. The focused Module 2 MVP contract (2026-12-08, below) keeps these MVP endpoints and adds `GET /api/v1/sync`, `change_seq` and tombstones.
 
 **Authentication.** Every endpoint below requires `Authorization: Bearer <session_token>` and `X-Device-Id: <device id>`. The device id must match the device of the token. A missing or mismatched header, or an invalid token, returns the generic `401 unauthorized`. The server scopes every query and write to the authenticated user. Foreign, missing, deleted and malformed ids all return the same `404 not_found` with the same body, so ownership is never revealed.
 
@@ -162,7 +162,7 @@ Owner id and deletion time are never returned.
 | `POST /api/v1/reminders/{id}/complete` | none (no body) | `200 {"reminder"}` | `401`; `404`; `409` (cancelled reminder) |
 | `POST /api/v1/reminders/{id}/snooze` | `snooze_until` (future), `lock_version` | `200 {"reminder"}` | `401`; `404`; `409` (stale, or not active); `422` |
 | `DELETE /api/v1/reminders/{id}?lock_version=N` | Query `lock_version` only (a JSON body is ignored) | `204`, no body | `401`; `404`; `409` (stale); `422` (missing `lock_version`) |
-| `POST /api/v1/reminders/interpret` | `text` (required, at most 500 graphemes), optional `timezone` (IANA; defaults to the user profile time zone) | `200 {"interpretation"}` (see below; **never creates a reminder**) | `401`; `422` (missing or invalid `text` or `timezone`, unknown field); `429` (more than 20 interpretation requests per user per hour; `Retry-After` in seconds); `503` (`service_unavailable`: provider timeout, authentication or rate-limit failure, or output that fails validation) |
+| `POST /api/v1/reminders/interpret` | `text` (required, at most 500 graphemes), optional `timezone` (IANA; defaults to the user profile time zone) | `200 {"interpretation"}` (see below; **never creates a reminder**) | `401`; `422` (missing or invalid `text` or `timezone`, including `text` with a control character other than LF, CR or TAB; unknown field); `429` (more than 20 interpretation requests per user per hour; `Retry-After` in seconds); `503` (`service_unavailable`: provider timeout, authentication or rate-limit failure, or output that fails validation) |
 
 **Delete semantics.** `DELETE` is a soft delete. It sets `deleted_at`, increments `lock_version`, and keeps the row. Afterwards `GET`, `PATCH`, `complete`, `snooze` and a repeated `DELETE` all return `404`. Deleted reminders never appear in lists.
 
@@ -194,7 +194,16 @@ Turns free text into a reminder configuration with Gemini. The model output is v
 **Client flow (automatic creation, no review step by default).**
 1. The client sends the user's text and timezone to `POST /api/v1/reminders/interpret`.
 2. `status` `ready`: the client passes the returned fields to the existing `POST /api/v1/reminders` (`task`, `trigger_type`, `scheduled_at` or `place_categories`, `radius_m`). Creation is a separate, explicit call, so the server never creates a reminder from interpretation alone.
-3. `status` `needs_clarification`: the mobile app shows `clarification_question`, collects the answer, and calls interpret again with the original text plus the answer (for example `"Call the bank. Tomorrow at 10 AM."`). The server keeps no conversation state.
+3. `status` `needs_clarification`: the mobile app shows `clarification_question`, collects the answer, and calls interpret again with the original text plus the answer. The server keeps no conversation state.
+
+**Clarification text format (contract, M12E).** A clarification request is one `text` value made of an `Original:` line followed by one or more `Answer:` lines, separated by line breaks:
+
+```
+Original: Call Amaan tomorrow at 10 a
+Answer: 10 AM
+```
+
+Each `Answer:` line is one accepted answer, in order. The backend treats the lines together as one request. Line breaks in `text` may be LF, CRLF or CR. The backend normalises CRLF and CR to LF before validation and before the provider call. Tabs are allowed. NUL, ESC, DEL and the other C0 control characters are rejected with `422` (`details.text`). The 500-grapheme limit applies to the text after trimming and normalisation. Single-line text, such as `"Call the bank. Tomorrow at 10 AM."`, remains valid.
 4. A `429` or `503` is shown to the user. The client must not create a fallback reminder.
 
 **Limits.** Each authenticated user may make 20 interpretation requests per hour. Requests beyond that return `429 rate_limited` with `Retry-After`. The limiter is in memory and per server node, so counts reset on restart and are not shared between instances. Reminder CRUD endpoints are not limited by this.
@@ -213,9 +222,66 @@ Turns free text into a reminder configuration with Gemini. The model output is v
 {"interpretation": {"status": "ready", "task": "Buy a phone charger", "trigger_type": "location", "scheduled_at": null, "place_categories": ["electronics_store"], "radius_m": 200, "clarification_question": null}}
 ```
 
+### Module 2 focused MVP contract (approved 2026-12-08)
+
+This subsection governs Module 2 wherever it differs from the approved Module 2 design below. The design below is kept as recorded history. Items it lists as deferred stay deferred.
+
+**Endpoints.** All require bearer authentication and `X-Device-Id`. All are owner-scoped. Foreign, missing, deleted and malformed ids return the same `404 not_found`.
+
+| Method | Path | Behaviour |
+|---|---|---|
+| GET | `/api/v1/reminders` | As the MVP endpoint above: `status` filter, newest first, no cursor |
+| POST | `/api/v1/reminders` | As the MVP endpoint above. Server-generated UUID, `201` |
+| GET, PATCH, DELETE | `/api/v1/reminders/{id}` | As the MVP endpoints above |
+| POST | `/api/v1/reminders/{id}/complete` | As the MVP endpoint above. No `Idempotency-Key` |
+| POST | `/api/v1/reminders/{id}/snooze` | As the MVP endpoint above |
+| GET | `/api/v1/sync` | New. See the sync contract below |
+
+**Resource.** The MVP reminder fields are unchanged: `id`, `task`, `notes`, `trigger_type`, `scheduled_at`, `place_categories`, `radius_m`, `status`, `snooze_until`, `completed_at`, `lock_version`, `inserted_at`, `updated_at`. Sync items also carry `change_seq`.
+
+**Conflict handling.** `lock_version` and `409` handling are unchanged from the MVP.
+
+**Excluded from Module 2 MVP.** Client-generated IDs and PUT upsert. `Idempotency-Key` on any endpoint, and the `idempotency_keys` table. `reminder_category`, the categories table, `trigger_kind`, `schedule` and recurrence. Draft and confirm flows. Household sharing and assignments. Phoenix Channels, Presence and broadcasts. The outbox and offline writes. Tombstone pruning and `sync_floor`. Cursor pagination on the list endpoint.
+
+**Sync: `GET /api/v1/sync?cursor=0&limit=100`**
+- Bearer authentication and `X-Device-Id`, the same device check as the other reminder routes. Owner-scoped: only reminders owned by the caller.
+- Example: `GET /api/v1/sync?cursor=0&limit=2` returns `{"reminders": [live reminder objects with "change_seq"], "cursor": <change_seq of the last row>, "has_more": true, "full_resync_required": false}`. A tombstone item is `{"id", "deleted": true, "deleted_at", "lock_version", "change_seq"}`.
+- `cursor`: non-negative integer, default `0`. `limit`: integer from 1 to 500, default `100`.
+- A non-integer, negative or out-of-range `limit`, a malformed `cursor`, or a cursor above the current global sequence head returns `422 validation_failed`, with the failing field under `details` (`cursor` or `limit`).
+- The head is the global `change_seq` sequence state, not the caller's own maximum.
+- Results are the caller's rows with `change_seq` greater than the cursor, in ascending order, up to `limit`.
+- A live reminder is returned as the reminder object plus `change_seq`.
+- A soft-deleted reminder is returned as a tombstone with exactly these keys: `id`, `deleted: true`, `deleted_at`, `lock_version`, `change_seq`. It never carries `task` or `notes`.
+- A fresh sync at cursor `0` returns the currently live reminders only. Deleted reminders are returned only for changes after the cursor.
+- Response: `{"reminders": [...], "cursor": N, "has_more": bool, "full_resync_required": false}`.
+- `cursor` is the `change_seq` of the last returned row. If no rows are returned, it is the request cursor. It is never the server head.
+- `has_more` is true when rows with `change_seq` greater than the returned cursor remain beyond the page.
+- Gaps in the global sequence are normal, for example from rolled-back writes or other owners' rows. They are not errors. Clients continue from their cursor.
+- A client stores the new cursor only after the whole page has been applied successfully.
+- `full_resync_required` is always `false` in Module 2.
+
+**Change tracking.**
+- `change_seq` is a PostgreSQL sequence created with `CACHE 1`, and each reminder carries a `change_seq` value.
+- Every actual sync-visible mutation receives a new `change_seq`. These are create, a PATCH that changes a value, a complete that changes state, snooze and soft delete.
+- An unchanged PATCH, and completing an already completed reminder, are no-op writes. They do not increment `lock_version` or `change_seq`.
+- An actual mutation increments both `lock_version` and `change_seq` exactly once.
+- Validation failures, stale-version conflicts (`409`) and any other rolled-back operation produce no visible change: no row change, no `lock_version` change and no `change_seq` value that a reader can observe.
+- Implementation shape (approved 2026-12-08): an application-level Elixir ChangeFeed helper. Every sync-visible reminder mutation runs in one database transaction. It acquires the global transaction-level advisory lock before allocating a sequence value, validates ownership and `lock_version` before allocating, allocates `change_seq` only for an actual change, persists the reminder change and its `change_seq` in the same transaction, and commits atomically. No database triggers set `change_seq` or `lock_version` in this MVP. The sequence uses `CACHE 1`.
+- Ordering intent: a global transaction-level advisory lock is held until commit or rollback. Readers take no lock. The sync page is one statement, and because writers are serialised by the lock, every committed snapshot is a prefix of the allocated sequence (gaps from rollbacks aside). A reader's cursor must never pass a change that commits later with a lower number.
+- Status: **implemented on the backend (2026-12-08).** The ChangeFeed helper, the advisory-lock ordering, the no-op rules and `GET /api/v1/sync` are in `server/lib/pingit_server/reminders/change_feed.ex` and `server/lib/pingit_server/reminders.ex`. The commit-ordering guarantee is covered by `server/test/pingit_server/reminders_sync_concurrency_test.exs`, run with `--only concurrency`. Mobile integration is not part of this status. Create starts at `lock_version` 1 and is not counted as an increment.
+- Tombstones are retained indefinitely in Module 2. There is no pruning job and no `sync_floor`.
+
+**Timestamps.** Persisted reminder instants (`scheduled_at`, `snooze_until`, `completed_at`, `deleted_at`, `inserted_at`, `updated_at`) have `timestamptz` as their target type. The current columns are `timestamp without time zone`. The migration is subject to the verification in `DATABASE_SCHEMA.md` section 4. Blind UTC conversion is not approved. Do not assume that the existing `timestamp without time zone` values represent UTC. No migration or conversion is prescribed until the stored values and their write conventions are investigated (`DATABASE_SCHEMA.md` section 4).
+
+**Module 2 mobile and offline boundary (approved 2026-12-08).**
+- Online reminder creation and modification synchronise with the backend.
+- Previously synchronised reminders may be viewed from the local cache when offline.
+- Offline creation and modification queues are excluded. No outbox is introduced in Module 2, and offline writes are not a Module 2 acceptance requirement.
+- Account reminder rows remain in local storage after logout, associated with their owning account. A different account must never read or modify them. Guest/demo reminders stay separate and never synchronise. Logout does not wipe all account reminders (owner decision, 2026-12-08).
+
 ### Module 2 reminder design (approved, deferred, not implemented in the MVP)
 
-Everything in this subsection is the approved Module 2 design. It is **deferred and not implemented in the MVP**. Its requirements stay in force for the future module, and the MVP endpoints above do not satisfy them. The MVP does not implement `reminder_category`, `schedule`, `Idempotency-Key`, cursor pagination, the `scope` and `status` filters, household scope, `change_seq` or sync.
+Everything in this subsection is the approved Module 2 design. It is **deferred and not implemented in the MVP**. Its requirements stay in force for the future module, and the MVP endpoints above do not satisfy them. The MVP does not implement `reminder_category`, `schedule`, `Idempotency-Key`, cursor pagination, the `scope` and `status` filters, household scope. *(`change_seq` and sync were removed from this list on 2026-12-08: they are Module 2 MVP scope.)*
 
 ### Resource (Module 2 design: approved, deferred, not implemented in the MVP)
 ```json
@@ -251,6 +317,8 @@ Everything in this subsection is the approved Module 2 design. It is **deferred 
 | POST | `/reminders/:id/snooze` | Module 2: owner only. Body `{until, lock_version}`; `until` ISO 8601 with timezone offset; past timestamp → `422`; missing `lock_version` → `422`; stale → `409` with `details.reminder`; completed reminder → `409 conflict`. Success → `200 {"reminder": …}`. No `Idempotency-Key`; after a lost response the client refetches with `GET` and retries with the current `lock_version`. Deleted, foreign or absent → `404`. |
 
 ### Module 2 reminder contract (approved, deferred: not implemented in the MVP)
+
+> **Focused Module 2 MVP (2026-12-08).** The bullets below are superseded for Module 2 where they conflict with the focused contract: the `Idempotency-Key` on `complete`, `reminder_category` and the categories, the `PUT` create-or-replace by client ID, `trigger_kind` and `schedule`, and drafts and confirm. They remain here as deferred history.
 
 - **Fields:** `task` at most 100 graphemes; `notes` at most 500 graphemes. Both reject C0 and C1 control characters except tab and newline. Validated in the application; database columns are `text`.
 - **Categories:** `reminder_category` is one of `shopping`, `errand`, `health`, `work`, `home`, `finance`, `personal`. The database column is `reminder_category_id`; the API field name is `reminder_category`.
@@ -307,7 +375,7 @@ Semantics: the current assignee re-claiming gets `200`. Replaying the same `Idem
 
 ## 6. Sync
 
-Module 2 (approved): `GET /api/v1/sync?cursor=<int>&limit=<int>`. Bearer authentication only. Owner-scoped. `cursor` is an integer position (default `0`, not a credential; provenance is not authenticated); `limit` defaults to `100` and must be between `1` and `500`. Results are reminders and tombstones in ascending `change_seq` order. Tombstones are included at cursor zero and retained indefinitely in Module 2.
+Module 2 (approved, and governed by the focused Module 2 MVP contract in section 4 where they differ): `GET /api/v1/sync?cursor=<int>&limit=<int>`. Bearer authentication only. Owner-scoped. `cursor` is an integer position (default `0`, not a credential; provenance is not authenticated); `limit` defaults to `100` and must be between `1` and `500`. Results are reminders and tombstones in ascending `change_seq` order. Tombstones are retained indefinitely in Module 2. *Superseded for the focused MVP (2026-12-08): a fresh sync at cursor `0` returns the currently live reminders only. Tombstones are returned for changes after the cursor.*
 ```json
 { "reminders": [ { "...live reminder..." }, { "id": "…", "deleted": true, "deleted_at": "…", "lock_version": 5, "change_seq": 413 } ],
   "cursor": 413, "has_more": false, "full_resync_required": false }
@@ -316,6 +384,7 @@ Module 2 (approved): `GET /api/v1/sync?cursor=<int>&limit=<int>`. Bearer authent
 - A malformed, negative or above-head cursor returns `422 validation_failed`, with `details.cursor`. The head is the global PostgreSQL sequence state (`last_value` and `is_called`), not the caller's own maximum.
 - Module 2 omits `households`, `household_members`, `saved_places` and `scope_reset`. Those keys belong to Modules 5 and 7.
 - `full_resync_required` is always `false` in Module 2.
+- Gaps in the global `change_seq` sequence are normal and are not errors (focused MVP, 2026-12-08).
 
 ## 7. Places
 

@@ -70,7 +70,7 @@ Agreed interpretation (2026-11-27): items assigned to later modules stay in the 
 **i18n decision (recorded 2026-11-27).** Library stack: **i18next**, **react-i18next**, **expo-localization** (device locale), **intl-pluralrules** (plural rules). English resources first. Structure resources per locale so languages can be added later. Styles use logical start/end properties so RTL layouts can be enabled later. Not installed; to be installed in the approved step (ARCHITECTURE D27).
 
 ## Phase 2: Reminders, Sync and Time Notifications
-- Reminder aggregate, client-ID upsert, optimistic locking, idempotency keys, `change_seq` + advisory-lock ordered sync, `user:` channel events.
+- Reminder aggregate, client-ID upsert, optimistic locking, idempotency keys, `change_seq` + advisory-lock ordered sync, `user:` channel events. *(Focused Module 2 MVP, 2026-12-08: client-ID upsert, idempotency keys and channel events are not Module 2. `change_seq` and advisory-lock ordered sync are Module 2. See `development-plan.md` Module 2.)*
 - Recurrence subset as pure functions + StreamData properties + shared vectors (ExUnit and Jest).
 - Mobile: outbox, delta sync, repeating-trigger + rolling-window scheduler, exact-alarm capability flow, acks, actionable notifications, notification events.
 - Tests: optimistic-lock conflicts, idempotent replay race, sync-ordering concurrency test.
@@ -84,7 +84,7 @@ Agreed interpretation (2026-11-27): items assigned to later modules stay in the 
 
 Android equivalents (with and without exact-alarm permission; Doze via `adb shell dumpsys deviceidle force-idle`) run only if Android hardware is available.
 
-**Exit:** time reminders work offline, with N1–N3 results from a physical iPhone recorded (device model, iOS version, Expo SDK version) and limitations documented; concurrency suite green.
+**Exit:** time reminders work offline *(focused Module 2 MVP, 2026-12-08: offline writes are excluded from Module 2, clarified 2026-12-08: offline viewing of previously synchronised reminders from the local cache is in scope; offline creation and modification are excluded; no outbox in Module 2)*, with N1–N3 results from a physical iPhone recorded (device model, iOS version, Expo SDK version) and limitations documented; concurrency suite green.
 
 ## Phase 3: AI Interpretation with Oban
 - Interpretation context, Gemini adapter (Req + structured output), versioned prompts, allowlists, Ecto validation, repair attempt.

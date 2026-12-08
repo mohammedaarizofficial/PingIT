@@ -81,7 +81,8 @@ defmodule PingitServerWeb.ApiSpec do
         delete: reminder_delete_op()
       },
       "/api/v1/reminders/{id}/complete" => %PathItem{post: reminder_complete_op()},
-      "/api/v1/reminders/{id}/snooze" => %PathItem{post: reminder_snooze_op()}
+      "/api/v1/reminders/{id}/snooze" => %PathItem{post: reminder_snooze_op()},
+      "/api/v1/sync" => %PathItem{get: sync_op()}
     }
   end
 
@@ -642,6 +643,53 @@ defmodule PingitServerWeb.ApiSpec do
     }
   end
 
+  defp sync_op do
+    %Operation{
+      operationId: "sync",
+      tags: ["reminders"],
+      summary: "Incremental reminder sync",
+      description:
+        "Requires the bearer token and `X-Device-Id`. Owner-scoped. With `cursor=0` returns the " <>
+          "live reminders only. With a positive cursor returns the reminders changed after it, " <>
+          "including tombstones, in ascending `change_seq` order. `cursor` in the response is the " <>
+          "`change_seq` of the last returned row (or the request cursor when none is returned), " <>
+          "never the server head. Gaps in `change_seq` are normal. A cursor above the sequence " <>
+          "head is not an error: the response is HTTP 200 with `reminders: []`, `cursor: 0`, " <>
+          "`has_more: false` and `full_resync_required: true`, and the client must restart from " <>
+          "cursor 0. Otherwise `full_resync_required` is `false`.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [
+        %Reference{"$ref": "#/components/parameters/DeviceId"},
+        %Parameter{
+          name: "cursor",
+          in: :query,
+          required: false,
+          schema: %Schema{type: :integer, minimum: 0, default: 0}
+        },
+        %Parameter{
+          name: "limit",
+          in: :query,
+          required: false,
+          schema: %Schema{type: :integer, minimum: 1, maximum: 500, default: 100}
+        }
+      ],
+      responses: %{
+        200 =>
+          json_response(
+            "A page of changes. `full_resync_required` is `false`, or `true` for the full-resync " <>
+              "envelope returned when the cursor is above the sequence head.",
+            schema_ref("SyncResponse")
+          ),
+        401 => response_ref("Unauthorized"),
+        422 =>
+          json_response(
+            "Invalid cursor or limit (`error.details` keyed `cursor` or `limit`).",
+            schema_ref("ErrorEnvelope")
+          )
+      }
+    }
+  end
+
   defp reminder_id_path_param do
     %Parameter{
       name: "id",
@@ -1060,7 +1108,15 @@ defmodule PingitServerWeb.ApiSpec do
         required: [:text],
         additionalProperties: false,
         properties: %{
-          text: %Schema{type: :string, minLength: 1, maxLength: 500},
+          text: %Schema{
+            type: :string,
+            minLength: 1,
+            maxLength: 500,
+            description:
+              "Free text, at most 500 graphemes after trimming. Line breaks (LF, CRLF or CR) and tabs " <>
+                "are allowed, for a clarification as `Original: ...` followed by one or more " <>
+                "`Answer: ...` lines. Other control characters, including NUL, are rejected with 422."
+          },
           timezone: %Schema{
             type: :string,
             description:
@@ -1161,6 +1217,38 @@ defmodule PingitServerWeb.ApiSpec do
         additionalProperties: false,
         properties: %{
           snooze_until: %Schema{type: :string, format: :"date-time"},
+          lock_version: %Schema{type: :integer, minimum: 1}
+        }
+      },
+      "SyncResponse" => %Schema{
+        title: "SyncResponse",
+        type: :object,
+        required: [:reminders, :cursor, :has_more, :full_resync_required],
+        properties: %{
+          reminders: %Schema{type: :array, items: schema_ref("SyncItem")},
+          cursor: %Schema{type: :integer, minimum: 0},
+          has_more: %Schema{type: :boolean},
+          full_resync_required: %Schema{
+            type: :boolean,
+            description:
+              "`true` only when the requested cursor is above the sequence head. The page is then " <>
+                "empty with `cursor: 0` and `has_more: false`, and the client must restart from cursor 0."
+          }
+        }
+      },
+      "SyncItem" => %Schema{
+        title: "SyncItem",
+        type: :object,
+        description:
+          "A live reminder (the Reminder object plus `change_seq`), or a tombstone with " <>
+            "`deleted: true` and only `id`, `deleted_at`, `lock_version` and `change_seq`. A " <>
+            "tombstone never carries `task` or `notes`.",
+        required: [:id, :change_seq],
+        properties: %{
+          id: %Schema{type: :string, format: :uuid},
+          change_seq: %Schema{type: :integer, minimum: 1},
+          deleted: %Schema{type: :boolean},
+          deleted_at: %Schema{type: :string, format: :"date-time", nullable: true},
           lock_version: %Schema{type: :integer, minimum: 1}
         }
       },

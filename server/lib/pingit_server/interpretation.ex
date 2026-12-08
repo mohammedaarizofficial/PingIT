@@ -15,11 +15,15 @@ defmodule PingitServer.Interpretation do
 
   import Ecto.Changeset
 
-  alias PingitServer.Accounts.{Input, TimeZone, User}
+  alias PingitServer.Accounts.{TimeZone, User}
   alias PingitServer.Interpretation.{Contract, Prompt}
 
   @max_text_graphemes 500
   @allowed_keys ~w(text timezone)
+  # Interpretation text may contain line breaks and tabs (clarification requests are
+  # "Original: ...\nAnswer: ..."). Every other C0 control character and DEL is still rejected,
+  # including NUL. The shared Accounts.Input check is unchanged and still used by other fields.
+  @unsafe_text_control ~r/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/
 
   @doc """
   Interprets `params` (`"text"` and optional `"timezone"`) for `user`. The user's stored timezone is
@@ -66,13 +70,13 @@ defmodule PingitServer.Interpretation do
       {%{}, types}
       |> cast(params, Map.keys(types))
       |> check_keys(params)
-      |> update_change(:text, &String.trim/1)
+      |> update_change(:text, &(&1 |> String.trim() |> normalize_line_breaks()))
       |> validate_required([:text])
       |> validate_length(:text, max: @max_text_graphemes, count: :graphemes)
       |> validate_change(:text, fn :text, value ->
-        if Input.control_free?(value),
-          do: [],
-          else: [text: "contains characters that are not allowed"]
+        if Regex.match?(@unsafe_text_control, value),
+          do: [text: "contains characters that are not allowed"],
+          else: []
       end)
       |> ensure_timezone(user)
 
@@ -81,6 +85,12 @@ defmodule PingitServer.Interpretation do
     else
       {:error, %{changeset | action: :validate}}
     end
+  end
+
+  # CRLF and lone CR become LF, so the provider always sees one line-break form. Only line-break
+  # characters change; words, spacing and length are untouched. Runs after trimming.
+  defp normalize_line_breaks(text) do
+    text |> String.replace("\r\n", "\n") |> String.replace("\r", "\n")
   end
 
   defp check_keys(changeset, params) do

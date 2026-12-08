@@ -173,13 +173,26 @@ PK (`device_id`, `reminder_id`), `lock_version` (upsert with `GREATEST`), `acked
 
 ## 4. Reminders
 
+**Focused Module 2 MVP (approved 2026-12-08).** The `reminders` table is the MVP table, created by migration `20261201100001_create_reminders`. Module 2 keeps its existing columns and field names, and keeps the owner column as `user_id`. Module 2 adds:
+- `change_seq bigint`, set from the `change_seq` sequence on every actual sync-visible mutation (see section 7). Added by migration `20261208100001_add_reminder_change_seq` (2026-12-08): `bigint NOT NULL`, backfilled in creation order under the change-feed lock, with a unique index and a `(user_id, change_seq)` index.
+- `timestamptz` for persisted instants, after the verification below. The migration is not yet written or authorised.
+
+The following items from the Module 2 design below are **not** Module 2 MVP, and stay deferred: `owner_user_id`, `raw_text`, `reminder_category_id`, `trigger_kind`, `interpretation_status`, `proposal`, `completed_by_user_id`, `schedule_revision`, and the `reminder_categories`, `reminder_schedules` and `idempotency_keys` tables.
+
+**Timestamp verification (required before any migration).** The current columns are `timestamp without time zone`. The target is `timestamptz`. Before a migration, do the following, and do not convert blindly:
+1. Inspect the existing stored values.
+2. Establish how the application wrote them. Reading the source is not evidence of the stored zone. The schema uses Ecto `:utc_datetime_usec` fields, but the write paths have not been verified against stored data. Do not assume that the stored values are UTC.
+3. Record which zone the stored values represent.
+4. Only then convert, in a migration that is separately authorised and tested on the test database first.
+
 ### reminder_categories (seeded allowlist)
+*Deferred. Not Module 2 MVP (focused contract, 2026-12-08).*
 `id` text PK, `name` text not null, `active` boolean not null default true. Module 2 seed rows (approved): `shopping` (Shopping), `errand` (Errand), `health` (Health), `work` (Work), `home` (Home), `finance` (Finance), `personal` (Personal). The Module 2 API returns active rows only; the `active` field is not included in the response element. Place categories are a separate table, defined in Module 7.
 
 ### reminders
 | column | type | notes |
 |---|---|---|
-| id | uuid PK | client-generated |
+| id | uuid PK | client-generated *(superseded for the Module 2 MVP, 2026-12-08: IDs are server-generated; the current `reminders` table uses `autogenerate`)* |
 | owner_user_id | uuid FK | |
 | raw_text | text | redacted from logs |
 | task | text not null | Module 2 limit: at most 100 graphemes, enforced in the application (Elixir). Column stays `text`. |
@@ -202,6 +215,7 @@ PK (`device_id`, `reminder_id`), `lock_version` (upsert with `GREATEST`), `acked
 | index (owner_user_id, change_seq); unique index (change_seq) | | Unique global `change_seq` index; owner-scoped index for sync and list. |
 
 ### reminder_schedules (1:1)
+*Deferred. Not Module 2 MVP (focused contract, 2026-12-08).*
 `reminder_id` PK/FK (`ON DELETE RESTRICT`), `local_start` timestamp, `timezone`, `recurrence` jsonb null (`{freq, interval, by_day, by_month_day, count, until}`; supported subset). Module 2 stores and validates `local_start`, `timezone` and `recurrence` only. `next_occurrence_at` timestamptz (index where not null) is **Module 3**; recurrence expansion is Module 3. Schedule rows are never hard-deleted; a schedule change changes the parent reminder's `schedule_revision` through the database trigger.
 
 ### location_triggers (1:1)
@@ -255,6 +269,7 @@ In Ecto: `Repo.insert(changeset, on_conflict: :nothing, conflict_target: {:unsaf
 `id`, `reminder_id`, `household_id` null, `actor_user_id` null (system), `action` (`created`, `updated`, `shared`, `unshared`, `claimed`, `released`, `assigned`, `completed`, `reopened`, `expired`, `deleted`), `metadata` jsonb, `inserted_at`. Indexes: (`household_id`, `inserted_at` desc), (`reminder_id`, `inserted_at` desc).
 
 ### idempotency_keys
+*Deferred. Not Module 2 MVP (focused contract, 2026-12-08): no table, lease, fencing or redaction is required or built for Module 2. The rules below are the deferred design, kept as history.*
 | column | type | notes |
 |---|---|---|
 | user_id | uuid FK, `ON DELETE RESTRICT` | PK part |
@@ -330,9 +345,11 @@ PK (`place_area_id`, `place_id`).
 
 ## 7. Sync
 
+**Focused Module 2 MVP (approved 2026-12-08).** `change_seq` is Module 2 scope: `CREATE SEQUENCE change_seq CACHE 1`, with a `change_seq` value on each reminder. Every actual sync-visible mutation receives a new value. These are create, a PATCH that changes a value, a complete that changes state, snooze and soft delete. No-op writes allocate nothing and do not change `lock_version`. An actual mutation increments `change_seq` and `lock_version` exactly once. Validation failures, `409` conflicts and rolled-back operations leave no visible change. Allocation is performed by an application-level Elixir ChangeFeed helper, not by database triggers, in the MVP. Every sync-visible mutation runs in one transaction. It acquires the global transaction-level advisory lock before allocating `change_seq`, validates ownership and `lock_version` before allocating, allocates only for an actual change, and writes the reminder and its `change_seq` in the same transaction. The sequence uses `CACHE 1`. Readers take no lock: the page is one statement, and writer serialisation makes every committed snapshot a prefix of the allocated sequence. Tombstones are retained, with no pruning job and no `sync_floor`. Implemented 2026-12-08 (application-level ChangeFeed, `server/lib/pingit_server/reminders/change_feed.ex`). The commit-ordering guarantee is covered by the `:concurrency` test `server/test/pingit_server/reminders_sync_concurrency_test.exs`. The no-op rule is implemented in `Reminders.apply_change/2`. The `replace` and schedule-change writes in the bullet below do not exist in Module 2 MVP.
+
 - `CREATE SEQUENCE change_seq CACHE 1;` (no column default). Module 2 reminder aggregate writes (create, replace, patch, complete, snooze, soft delete, schedule change) allocate `change_seq` through the database trigger, once per reminder per transaction. Sharing, assignments and household membership are Modules 5 and 6.
 - Visible set: `owner_user_id = me` ∪ reminders shared to households where I'm an active member.
-- Module 2 ordering (approved design): one **global** transaction-level exclusive advisory lock with a fixed two-integer key is taken by every synchronisation-visible write **before** parent and schedule row locks and before `nextval`. The lock is held until commit or rollback. Readers (sync and list) take the shared transaction-level lock before cursor validation and the page query. Trigger functions verify the exclusive lock and never acquire it. The ordering guarantee is **reasoned from the design and is not yet covered by a passing test**; the required concurrency test is listed in `development-plan.md` Module 2.
+- Module 2 ordering (approved design): one **global** transaction-level exclusive advisory lock with a fixed two-integer key is taken by every synchronisation-visible write **before** parent and schedule row locks and before `nextval`. The lock is held until commit or rollback. Readers (sync and list) take the shared transaction-level lock before cursor validation and the page query. *(Superseded for the implemented MVP, 2026-12-08: readers take no lock; see section 7 focused text.)* Trigger functions verify the exclusive lock and never acquire it. The ordering guarantee is **reasoned from the design and is not yet covered by a passing test**; the required concurrency test is listed in `development-plan.md` Module 2.
 - Membership change → `scope_reset` (Module 5). Module 2 sync responses omit `scope_reset`.
 - Module 2: tombstones are returned at cursor zero and retained indefinitely; no pruning, retention job or `sync_floor` is approved. `full_resync_required` is always `false` in Module 2. Retention (30 days, previously written here) is deferred to Module 8 or 9 and needs separate approval; when it exists, a cursor older than the retained window will return `full_resync_required: true`.
 
@@ -355,5 +372,7 @@ Deletes run in batches (e.g. 1,000 rows per statement, looping) to show safe bul
 ---
 
 ## 9. Device-Side SQLite (contract reference)
+
+**Focused Module 2 mobile store (approved 2026-12-08).** Module 2 needs only `reminders` and `sync_state`, scoped per account. The `outbox` and the other tables listed below are later modules. The `outbox` is excluded from Module 2 because offline writes are excluded. Account reminder rows remain in local storage after logout, associated with their owning account. A different account must never read or modify them. Guest/demo reminders stay separate and never synchronise. Logout does not wipe all account reminders (owner-approved 2026-12-08).
 
 `reminders` (incl. schedule/trigger JSON, sharing, active assignment) · `households`, `household_members` · `sync_state` · `outbox` · `candidate_places(place_id, provider, lat, lng, name, categories, area_key, coords_expire_at)` · `planned_regions` · `trigger_cooldowns` · `scheduled_notifications` · `delivered_ids` · `locks`.

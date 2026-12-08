@@ -43,6 +43,8 @@ defmodule PingitServer.Reminders.Reminder do
     field :completed_at, :utc_datetime_usec
     field :lock_version, :integer, default: 1
     field :deleted_at, :utc_datetime_usec
+    # Sync position, set only by PingitServer.Reminders.ChangeFeed (never cast from requests).
+    field :change_seq, :integer
 
     timestamps()
   end
@@ -106,7 +108,12 @@ defmodule PingitServer.Reminders.Reminder do
       value ->
         if explicit_offset?(value),
           do: changeset,
-          else: add_error(changeset, field, "must include an explicit UTC offset, such as Z or +04:00")
+          else:
+            add_error(
+              changeset,
+              field,
+              "must include an explicit UTC offset, such as Z or +04:00"
+            )
     end
   end
 

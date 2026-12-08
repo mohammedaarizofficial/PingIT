@@ -116,6 +116,8 @@ defmodule PingitServerWeb.Router do
     post "/reminders/:id/complete", ReminderController, :complete
     post "/reminders/:id/snooze", ReminderController, :snooze
     delete "/reminders/:id", ReminderController, :delete
+
+    get "/sync", SyncController, :index
   end
 
   # Enable LiveDashboard and Swoosh mailbox preview in development
