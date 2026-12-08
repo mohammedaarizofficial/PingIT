@@ -8,7 +8,12 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.aarizzz.pingit"
+      "bundleIdentifier": "com.aarizzz.pingit",
+      "infoPlist": {
+        "NSSpeechRecognitionUsageDescription": "PingIT turns your spoken reminder into text so it can be understood.",
+        "NSMicrophoneUsageDescription": "PingIT uses the microphone while you hold the mic button to record a reminder.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -32,6 +37,13 @@
         }
       ],
       [
+        "expo-speech-recognition",
+        {
+          "microphonePermission": "PingIT uses the microphone while you hold the mic button to record a reminder.",
+          "speechRecognitionPermission": "PingIT turns your spoken reminder into text so it can be understood."
+        }
+      ],
+      [
         "expo-notifications",
         {
           "enableRemoteNotifications": false
@@ -50,7 +62,12 @@
     "scheme": "pingit",
     "extra": {
       "eas": {
-        "projectId": "0ee9dcd7-3483-4466-a637-7eb79a5b589a"
+        "projectId": "091c8c4e-f0f9-4433-995d-8a22f9a0dd48"
+      },
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
       }
     },
     "owner": "aarizzz"

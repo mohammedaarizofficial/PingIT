@@ -12,6 +12,7 @@ import { formatDateTime, formatDayHeading, groupByDate, relativeDay } from '../.
 import { filterReminders } from '../../utils/reminderSearch';
 import { useAuth } from '../../auth/AuthProvider';
 import { useReminders } from '../reminders/RemindersProvider';
+import { writeFailureMessageKey } from '../reminders/writeMessages';
 import { DemoNotice, GuestCard } from './GuestCards';
 import { DeleteReminderModal } from './DeleteReminderModal';
 import { NotificationPermissionNotice } from './NotificationPermissionNotice';
@@ -35,7 +36,7 @@ function useIsGuest(): boolean {
 export default function HomeScreen() {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
-  const { reminders, toggleCompleted, completeReminder, deleteReminder } = useReminders();
+  const { reminders, toggleCompleted, completeReminder, deleteReminder, writeFailure, canToggle } = useReminders();
   // Guest mode: no signed-in account. Demo fixtures are labelled wherever they are shown.
   const isGuest = useIsGuest();
   const hasDemo = reminders.some((r) => r.source === 'demo');
@@ -116,6 +117,11 @@ export default function HomeScreen() {
           <NotificationPermissionNotice />
           {hasDemo && <DemoNotice />}
           <SearchField value={query} onChangeText={setQuery} />
+          {writeFailure && (
+            <Text tone="danger" accessibilityRole="alert" accessibilityLiveRegion="polite">
+              {t(writeFailureMessageKey(writeFailure))}
+            </Text>
+          )}
         </>
       }
       ListEmptyComponent={
@@ -149,10 +155,13 @@ export default function HomeScreen() {
               accessibilityRole="checkbox"
               accessibilityLabel={item.title}
               accessibilityHint={t('home.toggleHint')}
-              accessibilityState={{ checked: item.completed }}
+              accessibilityState={{ checked: item.completed, disabled: !canToggle(item) }}
               accessibilityActions={a11y.accessibilityActions}
               onAccessibilityAction={a11y.onAccessibilityAction}
-              onPress={() => toggleCompleted(item.id)}
+              onPress={() => {
+                // A completed account reminder cannot be reopened, so the checkbox does nothing for it.
+                if (canToggle(item)) toggleCompleted(item.id);
+              }}
               style={styles.cardWrap}
             >
               <Card style={styles.reminderCard}>

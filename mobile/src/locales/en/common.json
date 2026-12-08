@@ -74,6 +74,20 @@
   "reminders": {
     "title": "Reminders",
     "comingSoon": "Reminders are coming soon.",
+    "writeError": {
+      "due_time_required": "Choose a date and time for this reminder.",
+      "invalid_date": "Enter a real date and time.",
+      "conflict": "This reminder changed on another device. Refresh and try again.",
+      "offline": "No connection. The change was not saved.",
+      "unauthorized": "Sign in again to save changes.",
+      "unavailable": "Reminders are unavailable right now. Try again later.",
+      "validation": "The reminder could not be saved. Check the details and try again.",
+      "not_found": "This reminder no longer exists.",
+      "not_reversible": "Completed reminders cannot be reopened.",
+      "not_synced": "This reminder is not saved to your account yet.",
+      "unsupported_trigger": "Location reminders cannot be changed in the app yet.",
+      "failed": "The change could not be saved. Try again."
+    },
     "dueAt": "Due {{when}}",
     "noTime": "No time set",
     "empty": {
@@ -142,7 +156,8 @@
       "hint": "Leave both empty for a reminder with no time.",
       "incomplete": "Enter both a date and a time, or leave both empty.",
       "invalid": "Enter a real date as YYYY-MM-DD and a time as HH:mm.",
-      "past": "Choose a time in the future."
+      "past": "Choose a time in the future.",
+      "requiredAccount": "Choose a date and time. Reminders in your account need a time."
     },
     "title": "Record",
     "voice": {
@@ -153,19 +168,23 @@
       "elapsedLabel": "Elapsed time {{time}}",
       "processing": "Interpreting…",
       "transcriptLabel": "Transcript",
-      "transcript": "Remind me to get milk when I visit the grocery store.",
       "listening": "Listening...",
       "stopRecording": "Stop recording",
       "hint": "Hold to speak, or double-tap to start and stop",
       "micDenied": "Microphone access is off. Turn it on in Settings to record.",
-      "micUnavailable": "The microphone could not be started. Try again."
+      "micUnavailable": "The microphone could not be started. Try again.",
+      "speech": {
+        "unavailable": "Offline speech recognition is not available on this phone. Type your reminder instead.",
+        "busy": "Speech recognition is busy. Wait a moment and try again.",
+        "interrupted": "Recording was interrupted. Try again.",
+        "noSpeech": "No speech was heard. Try again, or type your reminder.",
+        "failed": "Speech recognition stopped unexpectedly. Try again, or type your reminder."
+      }
     },
     "preview": {
       "heading": "Preview",
       "titleLabel": "Title",
       "triggerLabel": "Trigger",
-      "voiceTitle": "Get milk",
-      "voiceTrigger": "When I visit a grocery store",
       "locationNote": "Location trigger: not active yet.",
       "textDescription": "Typed reminder",
       "save": "Save",
@@ -181,6 +200,25 @@
       "title": "Reminder saved",
       "another": "Record another",
       "viewHome": "View on Home"
+    },
+    "ai": {
+      "timeTrigger": "At the time shown below",
+      "interpreting": "Understanding your reminder…",
+      "clarificationHeading": "One question first",
+      "clarificationAnswerLabel": "Your answer",
+      "sendAnswer": "Send answer",
+      "answerRequired": "Write an answer first.",
+      "editRequest": "Edit request",
+      "unsupportedTrigger": "This reminder needs a trigger the app cannot save yet, such as a location. Change the request to a specific time.",
+      "error": {
+        "offline": "Could not reach the backend. Check your connection and try again.",
+        "unauthorized": "Your session has ended. Sign in again to use AI reminders.",
+        "validation": "That request could not be understood. Try rewording it.",
+        "rateLimited": "Too many requests. Wait a moment and try again.",
+        "unavailable": "The AI service is unavailable right now. Try again later.",
+        "invalidResponse": "The reply could not be read. Try again.",
+        "failed": "The request could not be completed. Try again."
+      }
     }
   },
   "spike": {

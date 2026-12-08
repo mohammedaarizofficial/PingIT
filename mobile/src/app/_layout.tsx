@@ -8,6 +8,7 @@ import { RecordingProvider } from '../features/record/RecordingProvider';
 import { ScopedRemindersProvider } from '../features/reminders/RemindersProvider';
 import '../i18n';
 import { NotificationSync } from '../notifications/NotificationSync';
+import { ReminderSyncTrigger } from '../sync/ReminderSyncTrigger';
 import { colors } from '../theme';
 
 // Feasibility spike (throwaway). Defines the background geofence task at module scope, so a relaunch
@@ -28,6 +29,7 @@ export default function RootLayout() {
       <ScopedRemindersProvider initialReminders={demoFixturesEnabled() ? DEMO_REMINDERS : []}>
         <RecordingProvider>
         <NotificationSync />
+        <ReminderSyncTrigger />
         <StatusBar style="light" />
         <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }}>
           <Stack.Screen name="(tabs)" />

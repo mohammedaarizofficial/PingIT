@@ -11,6 +11,7 @@ import {
 import RemindersScreen from '../../src/features/reminders/RemindersScreen';
 import { createMemoryReminderStore } from '../../src/features/reminders/reminderStore';
 import type { Reminder } from '../../src/types/reminders';
+import { createFakeReminderApi } from '../helpers/fakeReminderApi';
 import { Providers } from '../helpers/Providers';
 
 // Storage is the in-memory store with the same scope and user-only rules. The SQL itself is covered in
@@ -21,7 +22,13 @@ jest.mock('../../src/features/reminders/reminderStore', () => {
   return { ...actual, createSqliteReminderStore: () => actual.createMemoryReminderStore() };
 });
 
-const mockAuthState: { status: string; user: { id: string } | undefined } = { status: 'signed-out', user: undefined };
+// The signed-in account talks to a fake server, so its writes are confirmed the way the backend would.
+const mockApi = createFakeReminderApi();
+const mockAuthState: {
+  status: string;
+  user: { id: string; timezone: string } | undefined;
+  authRequest: typeof mockApi.request;
+} = { status: 'signed-out', user: undefined, authRequest: mockApi.request };
 jest.mock('../../src/auth/AuthProvider', () => ({ useAuth: () => mockAuthState }));
 jest.mock('expo-router', () => ({
   router: { navigate: jest.fn(), push: jest.fn(), replace: jest.fn() },
@@ -56,7 +63,7 @@ async function change(fn: (a: Api) => void) {
 
 async function signIn(view: View, id: string) {
   mockAuthState.status = 'signed-in';
-  mockAuthState.user = { id };
+  mockAuthState.user = { id, timezone: 'Europe/Berlin' };
   await view.rerender(<Harness />);
   await waitFor(() => expect(api!.ready).toBe(true));
 }
@@ -130,13 +137,13 @@ describe('account isolation', () => {
   it('account A cannot see account B reminders, and B cannot see A', async () => {
     const view = await startGuest();
     await signIn(view, 'user-a');
-    await change((a) => a.addReminder({ title: 'Alex item', description: '', dueAt: null }));
+    await change((a) => a.addReminder({ title: 'Alex item', description: '', dueAt: '2026-12-09T10:30' }));
     await waitFor(() => expect(titles()).toEqual(['Alex item']));
 
     await signOut(view);
     await signIn(view, 'user-b');
     expect(titles()).toEqual([]);
-    await change((a) => a.addReminder({ title: 'Bea item', description: '', dueAt: null }));
+    await change((a) => a.addReminder({ title: 'Bea item', description: '', dueAt: '2026-12-09T10:30' }));
     await waitFor(() => expect(titles()).toEqual(['Bea item']));
 
     await signOut(view);
@@ -147,7 +154,7 @@ describe('account isolation', () => {
   it('a pending logout shows no reminders, and an add during it is ignored', async () => {
     const view = await startGuest();
     await signIn(view, 'user-a');
-    await change((a) => a.addReminder({ title: 'Alex item', description: '', dueAt: null }));
+    await change((a) => a.addReminder({ title: 'Alex item', description: '', dueAt: '2026-12-09T10:30' }));
     await waitFor(() => expect(titles()).toEqual(['Alex item']));
 
     await pending(view);
@@ -173,7 +180,7 @@ describe('login and logout never merge or expose reminders', () => {
   it('logging out does not expose the previous account reminders as guest reminders', async () => {
     const view = await startGuest();
     await signIn(view, 'user-a');
-    await change((a) => a.addReminder({ title: 'Alex item', description: '', dueAt: null }));
+    await change((a) => a.addReminder({ title: 'Alex item', description: '', dueAt: '2026-12-09T10:30' }));
     await waitFor(() => expect(titles()).toEqual(['Alex item']));
 
     await signOut(view);

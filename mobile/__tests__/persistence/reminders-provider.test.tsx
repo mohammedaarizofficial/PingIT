@@ -2,6 +2,8 @@ import { act, render, waitFor } from '@testing-library/react-native';
 
 import { createSqliteReminderStore } from '../../src/features/reminders/reminderStore';
 import { RemindersProvider, useReminders } from '../../src/features/reminders/RemindersProvider';
+import { createAccountWriter } from '../../src/services/reminders';
+import { createFakeReminderApi } from '../helpers/fakeReminderApi';
 import { newDatabaseFile } from '../helpers/nodeSqlite';
 
 jest.mock('expo-sqlite', () => ({}));
@@ -9,14 +11,21 @@ jest.mock('expo-sqlite', () => ({}));
 type Api = ReturnType<typeof useReminders>;
 let api: Api | null = null;
 
+// Account writes must be confirmed by the server (M2.6). This fake server confirms them.
+const fakeApi = createFakeReminderApi();
+
 function Probe() {
   api = useReminders();
   return null;
 }
 
 function Harness({ scope, store }: { scope: string | null; store: ReturnType<typeof createSqliteReminderStore> }) {
+  const writer =
+    scope !== null && scope !== 'guest'
+      ? createAccountWriter({ scope, request: fakeApi.request, timeZone: 'Europe/Berlin' })
+      : null;
   return (
-    <RemindersProvider scope={scope} store={store}>
+    <RemindersProvider scope={scope} store={store} writer={writer}>
       <Probe />
     </RemindersProvider>
   );
@@ -64,7 +73,7 @@ describe('RemindersProvider with the database', () => {
       await view.rerender(<Harness scope="user-a" store={createSqliteReminderStore(db.open)} />);
       await waitFor(() => expect(api?.ready).toBe(true));
       expect(titles()).toEqual([]);
-      await change((a) => a.addReminder({ title: 'Alex item', description: '', dueAt: null }));
+      await change((a) => a.addReminder({ title: 'Alex item', description: '', dueAt: '2026-12-09T10:30' }));
       await waitFor(() => expect(titles()).toEqual(['Alex item']));
 
       await view.rerender(<Harness scope="guest" store={createSqliteReminderStore(db.open)} />);
@@ -93,8 +102,8 @@ describe('RemindersProvider with the database', () => {
     try {
       const view = await render(<Harness scope="user-a" store={createSqliteReminderStore(db.open)} />);
       await waitFor(() => expect(api?.ready).toBe(true));
-      await change((a) => a.addReminder({ title: 'Task one', description: '', dueAt: null }));
-      await change((a) => a.addReminder({ title: 'Task two', description: '', dueAt: null }));
+      await change((a) => a.addReminder({ title: 'Task one', description: '', dueAt: '2026-12-09T10:30' }));
+      await change((a) => a.addReminder({ title: 'Task two', description: '', dueAt: '2026-12-09T11:30' }));
       await waitFor(() => expect(titles()).toHaveLength(2));
       const [two, one] = api!.reminders;
       await change((a) => a.completeReminder(two.id));

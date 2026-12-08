@@ -12,6 +12,22 @@ export type Reminder = {
   /** Optional: reminders from the API (or typed in the demo) may have no category. */
   category?: ReminderCategory;
   source: ReminderSource;
+
+  // Backend-backed fields (M2.4). Present only for reminders that came from the server. Local-only
+  // reminders leave them undefined. Instants are UTC ISO 8601 strings, as the backend sends them.
+  /** `time` or `location`, as the backend stores it. */
+  triggerType?: 'time' | 'location';
+  /** Backend place categories (location reminders). */
+  placeCategories?: string[];
+  radiusM?: number;
+  /** Backend status. `completed` also sets `completed`; `cancelled` leaves it false. */
+  status?: 'active' | 'completed' | 'cancelled';
+  snoozeUntil?: string | null;
+  completedAt?: string | null;
+  /** Server optimistic-lock version. */
+  lockVersion?: number;
+  /** Server sync position. */
+  changeSeq?: number;
 };
 
 /** What the Record screen hands to the store. */

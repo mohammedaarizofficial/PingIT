@@ -24,6 +24,8 @@ jest.mock('../src/auth/AuthProvider', () => ({
   }),
 }));
 
+import { finish, SPOKEN } from './helpers/recognition';
+
 const routes = {
   _layout: () => (
     <RemindersProvider>
@@ -124,9 +126,9 @@ describe('hold-to-record on the bar mic', () => {
     await fireEvent(bar(), 'pressOut');
     expect(screen.queryByTestId('recording-ring')).toBeNull();
     expect(screen.getByText('Interpreting…')).toBeTruthy();
-    await advance(1200);
+    await finish(SPOKEN);
     expect(screen.getByTestId('preview-card')).toBeTruthy();
-    expect(screen.getByText('Get milk')).toBeTruthy();
+    expect(screen.getByText(SPOKEN)).toBeTruthy();
     expect(icon('check')).toHaveLength(0);
   });
 
@@ -158,7 +160,7 @@ describe('hold-to-record on the bar mic', () => {
     await touch('touchMove', -50);
     await fireEvent(bar(), 'pressOut');
     expect(screen.getByText('Interpreting…')).toBeTruthy();
-    await advance(1200);
+    await finish(SPOKEN);
     expect(screen.getByTestId('preview-card')).toBeTruthy();
   });
 
@@ -196,7 +198,7 @@ describe('accessibility actions on the bar mic', () => {
     await advance(500);
     await act2('finish');
     expect(screen.getByText('Interpreting…')).toBeTruthy();
-    await advance(1200);
+    await finish(SPOKEN);
     expect(screen.getByTestId('preview-card')).toBeTruthy();
   });
 

@@ -8,6 +8,8 @@ import { useReminders } from '../src/features/reminders/RemindersProvider';
 import { colors } from '../src/theme';
 import { Providers } from './helpers/Providers';
 
+import { finish, heard } from './helpers/recognition';
+
 const SAMPLE = 'Remind me to get milk when I visit the grocery store.';
 
 function Probe() {
@@ -88,20 +90,20 @@ describe('RecordScreen', () => {
     await mount();
     await hold(3000);
     expect(screen.queryByTestId('recording-ring')).toBeNull();
-    expect(screen.queryByTestId('mic-button')).toBeNull(); // replaced while processing
+    expect(screen.queryByTestId('mic-button')).toBeNull(); // replaced while recognition finishes
     expect(screen.getByTestId('loading-indicator')).toBeTruthy();
     expect(screen.getByText('Interpreting…')).toBeTruthy();
     expect(screen.getByLabelText('Interpreting…').props.accessibilityState).toMatchObject({ busy: true });
     expect(screen.queryByTestId('preview-card')).toBeNull();
 
-    await advance(1199);
+    // Nothing reaches the preview until the recognizer reports its final result and ends.
+    await advance(5000);
     expect(screen.queryByTestId('preview-card')).toBeNull();
-    await advance(1);
+
+    await finish(SAMPLE);
     expect(screen.getByTestId('preview-card')).toBeTruthy();
-    expect(screen.getByText('Get milk')).toBeTruthy();
-    expect(screen.getByText('When I visit a grocery store')).toBeTruthy();
-    expect(screen.getByText('Location trigger: not active yet.')).toBeTruthy();
-    expect(screen.getByText(`“${SAMPLE}”`)).toBeTruthy(); // the final transcript
+    expect(screen.getByText(SAMPLE)).toBeTruthy(); // the recognized words are the reminder
+    expect(screen.getByText('Typed reminder')).toBeTruthy();
 
     await fireEvent.press(screen.getByRole('button', { name: 'Save' }));
     expect(screen.getByText('Reminder saved')).toBeTruthy();
@@ -128,33 +130,31 @@ describe('RecordScreen', () => {
     expect(screen.getByText('Interpreting…')).toBeTruthy();
   });
 
-  it('shows "Listening..." first, reveals the sample word by word, and finishes the text on stop', async () => {
+  it('shows "Listening..." first, then the recognized words as they arrive, and finishes with the final text', async () => {
     await mount();
     await fireEvent(mic(), 'pressIn');
     expect(screen.getByText('Listening...')).toBeTruthy();
-    await advance(350);
+    await heard('Remind');
     expect(screen.getByText('Remind')).toBeTruthy();
     expect(screen.queryByText('Listening...')).toBeNull();
-    await advance(350);
-    expect(screen.getByText('Remind me')).toBeTruthy();
-    await advance(350);
-    expect(screen.getByText('Remind me to')).toBeTruthy();
-    await advance(10_000);
-    expect(screen.getByText(SAMPLE)).toBeTruthy(); // fully revealed, and it stays
+    await heard('Remind me to get milk');
+    expect(screen.getByText('Remind me to get milk')).toBeTruthy();
     await fireEvent(mic(), 'pressOut');
-    expect(screen.getByText(`“${SAMPLE}”`)).toBeTruthy();
+    await finish(SAMPLE);
+    expect(screen.getByText(SAMPLE)).toBeTruthy();
   });
 
   it('stopping early still ends with the finished text', async () => {
     await mount();
-    await hold(400); // only one word revealed
-    expect(screen.getByText(`“${SAMPLE}”`)).toBeTruthy();
+    await hold(400);
+    await finish(SAMPLE);
+    expect(screen.getByText(SAMPLE)).toBeTruthy();
   });
 
   it('discard returns to idle without saving', async () => {
     await mount();
     await hold(1000);
-    await advance(1200);
+    await finish(SAMPLE);
     await fireEvent.press(screen.getByRole('button', { name: 'Discard' }));
     expect(mic()).toBeTruthy();
     expect(screen.queryByTestId('preview-card')).toBeNull();
@@ -164,7 +164,7 @@ describe('RecordScreen', () => {
   it('record another returns to idle', async () => {
     await mount();
     await hold(1000);
-    await advance(1200);
+    await finish(SAMPLE);
     await fireEvent.press(screen.getByRole('button', { name: 'Save' }));
     await fireEvent.press(screen.getByRole('button', { name: 'Record another' }));
     expect(mic()).toBeTruthy();
@@ -226,7 +226,7 @@ describe('RecordScreen', () => {
     try {
       await mount();
       await hold(1000);
-      await advance(1200);
+      await finish(SAMPLE);
       await fireEvent.press(screen.getByRole('button', { name: 'Save' }));
       expect(fetchMock).not.toHaveBeenCalled();
     } finally {

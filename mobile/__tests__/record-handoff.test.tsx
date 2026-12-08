@@ -28,6 +28,8 @@ jest.mock('../src/auth/AuthProvider', () => ({
   }),
 }));
 
+import { finish, SPOKEN } from './helpers/recognition';
+
 const routes = {
   _layout: () => (
     <RemindersProvider>
@@ -97,9 +99,9 @@ describe('bar Record button', () => {
     await fireEvent(bar(), 'pressOut');
     expect(screen.queryByTestId('recording-ring')).toBeNull();
     expect(screen.getByText('Interpreting…')).toBeTruthy();
-    await advance(1200);
+    await finish(SPOKEN);
     expect(screen.getByTestId('preview-card')).toBeTruthy();
-    expect(screen.getByText('Get milk')).toBeTruthy();
+    expect(screen.getByText(SPOKEN)).toBeTruthy();
   });
 
   it('releasing before the long-press delay does not start or stop anything', async () => {
@@ -168,7 +170,7 @@ describe('recording requests', () => {
     await send('stop');
     expect(rtlScreen.getByText('Interpreting…')).toBeTruthy();
     await send('stop');
-    await advance(1200);
+    await finish(SPOKEN);
     expect(rtlScreen.getByTestId('preview-card')).toBeTruthy();
     await send('stop');
     expect(rtlScreen.getByTestId('preview-card')).toBeTruthy();
@@ -178,7 +180,7 @@ describe('recording requests', () => {
     await mount();
     await send('start');
     await send('stop');
-    await advance(1200);
+    await finish(SPOKEN);
     await fireEvent.press(rtlScreen.getByRole('button', { name: 'Save' }));
     expect(rtlScreen.getByText('Reminder saved')).toBeTruthy();
     await send('start');

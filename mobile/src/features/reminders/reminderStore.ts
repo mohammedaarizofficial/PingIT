@@ -1,3 +1,4 @@
+import { reminderFromRow, reminderToRow, type ReminderRow } from '../../sync/mapping';
 import { getDatabase, type Db } from '../../storage/database';
 import type { Reminder } from '../../types/reminders';
 
@@ -16,6 +17,12 @@ export interface ReminderStore {
   update(scope: string, reminder: Reminder): Promise<void>;
   /** Removes a user reminder from `scope`. Other scopes and demo rows are untouched. */
   remove(scope: string, id: string): Promise<void>;
+  /**
+   * Stores a reminder the backend has confirmed (it carries a lock version), with all of its server
+   * fields. Refuses a row that belongs to another scope. Used only after a successful server write or
+   * sync page.
+   */
+  saveServer(scope: string, reminder: Reminder, createdAt: number): Promise<void>;
 }
 
 const USER_SOURCE = 'user';
@@ -24,23 +31,65 @@ function assertUserReminder(reminder: Reminder): void {
   if (reminder.source !== USER_SOURCE) throw new Error('Only user reminders are stored.');
 }
 
-type Row = {
-  id: string;
-  title: string;
-  description: string;
-  due_at: string | null;
-  completed: number;
-};
+function assertServerReminder(reminder: Reminder): void {
+  assertUserReminder(reminder);
+  if (reminder.lockVersion === undefined) throw new Error('Only server-confirmed reminders are saved as synced.');
+}
 
-function toReminder(row: Row): Reminder {
-  return {
-    id: row.id,
-    title: row.title,
-    description: row.description,
-    dueAt: row.due_at,
-    completed: row.completed === 1,
-    source: USER_SOURCE,
-  };
+/** The server-backed upsert. Keeps `created_at` of an existing row, and refuses another scope's row. */
+export const UPSERT_SERVER_REMINDER_SQL = `
+  INSERT INTO reminders (
+    id, scope, title, description, due_at, completed, source, created_at,
+    server_id, lock_version, change_seq, trigger_type, place_categories, radius_m,
+    status, snooze_until, completed_at
+  ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  ON CONFLICT (id) DO UPDATE SET
+    title = excluded.title,
+    description = excluded.description,
+    due_at = excluded.due_at,
+    completed = excluded.completed,
+    source = excluded.source,
+    server_id = excluded.server_id,
+    lock_version = excluded.lock_version,
+    change_seq = excluded.change_seq,
+    trigger_type = excluded.trigger_type,
+    place_categories = excluded.place_categories,
+    radius_m = excluded.radius_m,
+    status = excluded.status,
+    snooze_until = excluded.snooze_until,
+    completed_at = excluded.completed_at
+`;
+
+/**
+ * Writes one server-backed reminder for `scope`. Throws, and writes nothing, when the id already belongs
+ * to another scope. The caller decides whether this happens inside a transaction.
+ */
+export async function upsertServerReminder(db: Db, scope: string, reminder: Reminder, createdAt: number): Promise<void> {
+  assertServerReminder(reminder);
+  const existing = await db.getFirstAsync<{ scope: string }>('SELECT scope FROM reminders WHERE id = ?', [
+    reminder.id,
+  ]);
+  if (existing && existing.scope !== scope) throw new Error('row belongs to another scope');
+  const row = reminderToRow(reminder, scope, createdAt);
+  await db.runAsync(UPSERT_SERVER_REMINDER_SQL, [
+    row.id,
+    row.scope,
+    row.title,
+    row.description,
+    row.due_at,
+    row.completed,
+    row.source,
+    row.created_at,
+    row.server_id,
+    row.lock_version,
+    row.change_seq,
+    row.trigger_type,
+    row.place_categories,
+    row.radius_m,
+    row.status,
+    row.snooze_until,
+    row.completed_at,
+  ]);
 }
 
 /** In-memory store with the same scope and user-only rules. Used when persistence is not wanted. */
@@ -68,6 +117,16 @@ export function createMemoryReminderStore(): ReminderStore {
     async remove(scope, id) {
       if (ownedBy(scope, id)) rows.delete(id);
     },
+    async saveServer(scope, reminder, createdAt) {
+      assertServerReminder(reminder);
+      const existing = rows.get(reminder.id);
+      if (existing && existing.scope !== scope) throw new Error('row belongs to another scope');
+      rows.set(reminder.id, {
+        scope,
+        createdAt: existing?.createdAt ?? createdAt,
+        reminder: { ...reminder, source: USER_SOURCE },
+      });
+    },
   };
 }
 
@@ -75,12 +134,12 @@ export function createMemoryReminderStore(): ReminderStore {
 export function createSqliteReminderStore(open: () => Promise<Db> = getDatabase): ReminderStore {
   return {
     async list(scope) {
-      const rows = await (await open()).getAllAsync<Row>(
-        `SELECT id, title, description, due_at, completed FROM reminders
+      const rows = await (await open()).getAllAsync<ReminderRow>(
+        `SELECT * FROM reminders
          WHERE scope = ? AND source = ? ORDER BY created_at DESC, rowid DESC`,
         [scope, USER_SOURCE],
       );
-      return rows.map(toReminder);
+      return rows.map(reminderFromRow);
     },
     async insert(scope, reminder, createdAt) {
       assertUserReminder(reminder);
@@ -120,6 +179,9 @@ export function createSqliteReminderStore(open: () => Promise<Db> = getDatabase)
         scope,
         USER_SOURCE,
       ]);
+    },
+    async saveServer(scope, reminder, createdAt) {
+      await upsertServerReminder(await open(), scope, reminder, createdAt);
     },
   };
 }

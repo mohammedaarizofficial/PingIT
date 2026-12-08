@@ -10,6 +10,7 @@ import { colors, spacing } from '../../theme';
 import type { Reminder } from '../../types/reminders';
 import { formatDateTime } from '../../utils/reminderDates';
 import { useReminders } from './RemindersProvider';
+import { writeFailureMessageKey } from './writeMessages';
 import { defaultDueParts, dueParts, resolveDueInput } from './dueTime';
 
 /**
@@ -19,7 +20,8 @@ import { defaultDueParts, dueParts, resolveDueInput } from './dueTime';
 export default function RemindersScreen() {
   const { t, i18n } = useTranslation();
   const insets = useSafeAreaInsets();
-  const { reminders, ready, toggleCompleted, deleteReminder, updateDueAt } = useReminders();
+  const { reminders, ready, toggleCompleted, deleteReminder, updateDueAt, writeFailure, accountMode, canToggle } =
+    useReminders();
   const { reminderId } = useLocalSearchParams<{ reminderId?: string }>();
   const [pendingDelete, setPendingDelete] = useState<{ id: string; title: string } | null>(null);
   const [editing, setEditing] = useState<{ id: string; date: string; time: string } | null>(null);
@@ -55,6 +57,11 @@ export default function RemindersScreen() {
             ? t('record.due.past')
             : t('record.due.invalid'),
       );
+      return;
+    }
+    // An account reminder must keep a time. The check is shown here, before anything is sent.
+    if (accountMode && due.dueAt === null) {
+      setEditError(t('record.due.requiredAccount'));
       return;
     }
     updateDueAt(editing.id, due.dueAt);
@@ -111,11 +118,14 @@ export default function RemindersScreen() {
           </View>
         ) : (
           <View style={styles.actions}>
-            <Button
-              label={reminder.completed ? t('reminders.action.undo') : t('reminders.action.complete')}
-              variant="secondary"
-              onPress={() => toggleCompleted(reminder.id)}
-            />
+            {/* A completed account reminder cannot be reopened, so it has no Undo action. */}
+            {canToggle(reminder) && (
+              <Button
+                label={reminder.completed ? t('reminders.action.undo') : t('reminders.action.complete')}
+                variant="secondary"
+                onPress={() => toggleCompleted(reminder.id)}
+              />
+            )}
             <Button label={t('reminders.action.changeTime')} variant="secondary" onPress={() => startEdit(reminder)} />
             <Button
               label={t('reminders.action.delete')}
@@ -131,6 +141,11 @@ export default function RemindersScreen() {
   return (
     <>
       <ScrollView style={styles.container} contentContainerStyle={[styles.content, padding]}>
+        {writeFailure && (
+          <Text tone="danger" accessibilityRole="alert" accessibilityLiveRegion="polite">
+            {t(writeFailureMessageKey(writeFailure))}
+          </Text>
+        )}
         {reminders.length === 0 ? (
           <Card testID="reminders-empty">
             <Text variant="heading">{t('reminders.empty.title')}</Text>
