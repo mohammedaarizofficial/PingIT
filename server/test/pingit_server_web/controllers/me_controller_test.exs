@@ -4,7 +4,8 @@ defmodule PingitServerWeb.MeControllerTest do
   import Ecto.Query, only: [from: 2]
   import PingitServerWeb.AuthHelpers
 
-  alias PingitServer.Accounts.{User, UserToken}
+  alias PingitServer.Accounts.{Token, User, UserToken}
+  alias PingitServer.Devices.DeviceOwnership
   alias PingitServer.Repo
 
   @generic_401 %{
@@ -62,6 +63,39 @@ defmodule PingitServerWeb.MeControllerTest do
     )
 
     assert json_response(conn |> authed(session) |> get(~p"/api/v1/me"), 401) == @generic_401
+  end
+
+  # Failed authentication must be read-only: an expired session rejected by /me keeps its row,
+  # its expiry, its (unset) revocation and its ownership exactly as they were.
+  test "an expired session rejected by /me is not revoked, changed or its ownership released", %{
+    conn: conn
+  } do
+    session = create_session()
+    {:ok, raw} = Token.decode(session.token)
+    hash = Token.hash(raw)
+
+    past = DateTime.utc_now() |> DateTime.add(-3600, :second) |> DateTime.truncate(:microsecond)
+    Repo.update_all(from(t in UserToken, where: t.token_hash == ^hash), set: [expires_at: past])
+
+    before_row = Repo.one!(from t in UserToken, where: t.token_hash == ^hash)
+    before_own = Repo.get!(DeviceOwnership, before_row.ownership_id)
+
+    assert before_row.revoked_at == nil
+    assert before_own.released_at == nil
+    assert before_own.release_reason == nil
+
+    assert json_response(conn |> authed(session) |> get(~p"/api/v1/me"), 401) == @generic_401
+
+    after_row = Repo.one!(from t in UserToken, where: t.token_hash == ^hash)
+    assert after_row.id == before_row.id
+    assert DateTime.compare(after_row.expires_at, before_row.expires_at) == :eq
+    assert DateTime.compare(after_row.expires_at, past) == :eq
+    assert after_row.revoked_at == nil
+    assert after_row.ownership_id == before_row.ownership_id
+
+    after_own = Repo.get!(DeviceOwnership, before_row.ownership_id)
+    assert after_own.released_at == nil
+    assert after_own.release_reason == nil
   end
 
   test "missing, malformed and mismatched X-Device-Id return the same 401", %{conn: conn} do
