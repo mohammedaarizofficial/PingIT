@@ -397,7 +397,9 @@ Concurrency suite run repeatedly with results recorded (not assumed); the unique
 
 ## LOCATION FEASIBILITY GATE (mandatory, immediately before Module 7)
 
-**Status:** Not started. It has not been run, so it has not passed.
+**Status:** Not started. It has not been run, so it has not passed. **The formal gate is NOT PASSED.**
+
+**Project-owner exception (2026-12-08).** The owner authorised production location-reminder implementation before this gate is run, on these terms: the first MVP uses fixture-based place discovery (`Places.Fixture`, backend M15A); Google Places, saved places and specific-place reminders are deferred; the phone owns geofence monitoring, region selection and local notifications; precise user coordinates are never sent to or stored by the backend. This exception does not mark the gate as passed. The gate's device evidence (`docs/GEOFENCING_FINDINGS.md`) is still required before a release claims that geofencing works on iOS.
 
 - **When:** immediately before Module 7 (after Module 8 in the suggested sequence). It does not block Modules 1-6 or 8.
 - **What:** throwaway geofencing proof-of-concept in `spikes/` (isolated, no backend), on an Expo development build on a **physical iPhone**. Questions G1-G6, privacy rules and pass/fail rules are in `DEVELOPMENT_ROADMAP.md`, "Location Feasibility Gate".

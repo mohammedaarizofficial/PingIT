@@ -390,11 +390,61 @@ Module 2 (approved, and governed by the focused Module 2 MVP contract in section
 
 | Method | Path | Notes |
 |---|---|---|
-| POST | `/places/candidates` | `{areas: [geohash5…≤9], place_categories: […≤5]}` → per area `{status: fresh\|pending, places: [{id, provider, provider_place_id, lat, lng, name, categories, coords_expire_at}]}`; `name` is null for Google |
+| POST | `/places/candidates` | **Implemented (M15A, fixture provider).** See "7.1 Candidates" below. `{areas: [geohash5…≤9], place_categories: […≤5]}` → `{areas: [{area, status: "fresh", places: [...]}]}`. Google is deferred, so `name` is never null here. |
 | GET | `/places/search?q=&area=` | provider text search (fixture: name match) for specific-place reminders |
 | GET | `/places/:id/display` | live details for display (Google only; with attribution flag) |
 | GET | `/saved-places` · PUT/DELETE `/saved-places/:id` | `{label, lat, lng}` |
 | GET | `/categories` | Module 2: `200 {"reminder_categories": [{"id": "shopping", "name": "Shopping"}, …]}`. Active reminder categories only; the response element has no `active` field. `place_categories` is omitted in Module 2 and deferred to Module 7. |
+
+### 7.1 Candidates: `POST /api/v1/places/candidates` (implemented, M15A)
+
+Status: **implemented** with the fixture provider only (`PingitServer.Places.Fixture`, data in `shared/fixtures/places/`). Google Places, saved places and `/places/search` are deferred.
+
+Auth: bearer token and `X-Device-Id`, the same checks as the other reminder routes. No new authentication mechanism.
+
+**Request** (`application/json`; any other key, including `lat` or `lng`, returns `422`):
+
+```json
+{"areas": ["thqeq", "thqdx"], "place_categories": ["grocery_store", "pharmacy"]}
+```
+
+- `areas`: 1 to 9 unique geohash5 keys. A key is exactly five lowercase base-32 characters (`0123456789bcdefghjkmnpqrstuvwxyz`). Duplicates are answered once.
+- `place_categories`: 1 to 5 unique values from the reminder allowlist (`Reminder.place_categories/0`).
+
+**Response** `200`:
+
+```json
+{"areas": [
+  {"area": "thqeq", "status": "fresh", "places": [
+    {"id": "fixture:ad-017", "provider": "fixture", "provider_place_id": "ad-017",
+     "lat": 24.4975, "lng": 54.4065, "name": "PingIT Demo Grocery Reem 17",
+     "categories": ["grocery_store"], "coords_expire_at": null},
+    {"id": "fixture:ad-018", "provider": "fixture", "provider_place_id": "ad-018",
+     "lat": 24.4975, "lng": 54.408, "name": "PingIT Demo Pharmacy Reem 18",
+     "categories": ["pharmacy"], "coords_expire_at": null}
+  ]},
+  {"area": "thqdx", "status": "fresh", "places": [
+    {"id": "fixture:ad-024", "provider": "fixture", "provider_place_id": "ad-024",
+     "lat": 24.359, "lng": 54.49, "name": "PingIT Demo Grocery Mussafah 24",
+     "categories": ["grocery_store"], "coords_expire_at": null}
+  ]}
+]}
+```
+
+Fixture data: `shared/fixtures/places/abu-dhabi-demo.json` (46 synthetic places, Abu Dhabi city area; names are invented and are not real businesses). Geohash cells are computed by the backend encoder, not by hand.
+
+Decisions recorded for M15A (where the earlier contract was silent):
+
+- **Envelope.** One element per requested area, in request order, as `{area, status, places}`. The top-level key is `areas`. The area key is echoed so the phone can match each element.
+- **`id`** is `<provider>:<provider_place_id>`, stable across requests. It is not a database UUID: the `places` table is not created in M15A.
+- **Limit.** At most **20 places in total** across the response. Places fill the limit in request-area order, and within an area by `id`. A later area that the limit has reached is returned with `places: []` and `status: "fresh"`. The phone should send fewer areas if it needs more.
+- **`status`** is always `fresh` for the fixture provider. `pending` is reserved for an asynchronous provider.
+- **Matching.** A place matches when its own geohash5 cell (computed from its fixture coordinates) equals a requested area key and it has at least one requested category. The phone chooses which cells to request, including neighbours, so a place near a cell edge is covered by the neighbouring cell.
+- **Coordinates.** `lat` and `lng` are the place's coordinates, never the user's. The user's position is never in the request, the database or the response.
+
+**Errors:** `401` (bearer or device check), `422 validation_failed` (missing or empty lists, more than 9 areas or 5 categories, malformed area key, unknown category, any unknown field). Validation messages name the field only and never echo the submitted values.
+
+**Storage and logging:** nothing is stored. The context logs nothing. Phoenix request logs redact `areas`, `lat` and `lng` through `filter_parameters`.
 
 ## 8. Notification Events
 

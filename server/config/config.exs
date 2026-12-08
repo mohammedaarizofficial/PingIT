@@ -101,7 +101,17 @@ config :open_api_spex, :cache_adapter, OpenApiSpex.Plug.PersistentTermCache
 config :phoenix, :json_library, Jason
 
 # Redact sensitive request parameters from Phoenix request logs
-config :phoenix, :filter_parameters, ["password", "token", "reset_token", "email", "secret"]
+config :phoenix, :filter_parameters, [
+  "password",
+  "token",
+  "reset_token",
+  "email",
+  "secret",
+  # Location keys (ARCHITECTURE.md section 11). Coarse areas and any coordinates are redacted.
+  "lat",
+  "lng",
+  "areas"
+]
 
 # Password hashing: Argon2id. Dev and prod share these values.
 # m_cost is an exponent of two in KiB (memory = 2^m_cost KiB): 15 -> 32768 KiB = 32 MiB.

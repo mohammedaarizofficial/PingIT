@@ -19,6 +19,7 @@ defmodule PingitServerWeb.ApiSpecTest do
     "/api/v1/devices/{id}",
     "/api/v1/me",
     "/api/v1/me/reminder-device",
+    "/api/v1/places/candidates",
     "/api/v1/reminders",
     "/api/v1/reminders/interpret",
     "/api/v1/reminders/{id}",
@@ -57,6 +58,7 @@ defmodule PingitServerWeb.ApiSpecTest do
       assert Map.keys(paths["/api/v1/me/reminder-device"]) == ["put"]
       assert Map.keys(paths["/api/v1/devices"]) == ["get"]
       assert Map.keys(paths["/api/v1/devices/{id}"]) == ["delete", "get", "put"]
+      assert Map.keys(paths["/api/v1/places/candidates"]) == ["post"]
     end
 
     test "bearerAuth is required on every authenticated route", %{json: json} do

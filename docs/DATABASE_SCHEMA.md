@@ -294,6 +294,8 @@ Lifecycle constraint (required): `in_progress` rows have a lease token and lease
 
 ## 5. Places
 
+**M15A status (2026-12-08):** no places tables are created. Fixture places are read from `shared/fixtures/places/abu-dhabi-demo.json` at compile time by `PingitServer.Places.Fixture`, and candidates are served from memory. The `places`, `place_areas`, `place_area_entries` and `place_category_provider_types` tables below remain **planned**. Persistence is added only when a provider or cache needs it (for example, the Google adapter, which is deferred). The reminder category vocabulary in the table below is the one used by candidates.
+
 ### place_categories (seeded allowlist)
 `id` text PK (`groceries`, `convenience`, `pharmacy`, `atm`, `post_office`, `hardware`, `pet_store`, `fuel`, `laundry`), `name`, `active`.
 

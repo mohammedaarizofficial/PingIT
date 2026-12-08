@@ -82,7 +82,8 @@ defmodule PingitServerWeb.ApiSpec do
       },
       "/api/v1/reminders/{id}/complete" => %PathItem{post: reminder_complete_op()},
       "/api/v1/reminders/{id}/snooze" => %PathItem{post: reminder_snooze_op()},
-      "/api/v1/sync" => %PathItem{get: sync_op()}
+      "/api/v1/sync" => %PathItem{get: sync_op()},
+      "/api/v1/places/candidates" => %PathItem{post: places_candidates_op()}
     }
   end
 
@@ -508,6 +509,34 @@ defmodule PingitServerWeb.ApiSpec do
         422 => json_response("Validation failed.", schema_ref("ErrorEnvelope")),
         429 => response_ref("RateLimited"),
         503 => response_ref("ServiceUnavailable")
+      }
+    }
+  end
+
+  defp places_candidates_op do
+    %Operation{
+      operationId: "placesCandidates",
+      tags: ["places"],
+      summary: "Candidate places for location reminders (fixture provider)",
+      description:
+        "Requires the bearer token and `X-Device-Id`. The phone sends coarse geohash5 area " <>
+          "keys (at most 9) and reminder categories (at most 5). The backend returns matching " <>
+          "fixture places, at most 20 in total across the response. It stores nothing. The " <>
+          "request must not contain coordinates: `lat` and `lng` are rejected with 422. The " <>
+          "phone selects regions and registers geofences itself.",
+      security: [%{"bearerAuth" => []}],
+      parameters: [%Reference{"$ref": "#/components/parameters/DeviceId"}],
+      requestBody: %RequestBody{
+        required: true,
+        content: %{
+          "application/json" => %MediaType{schema: schema_ref("PlacesCandidatesRequest")}
+        }
+      },
+      responses: %{
+        200 =>
+          json_response("Candidates grouped by area.", schema_ref("PlacesCandidatesResponse")),
+        401 => response_ref("Unauthorized"),
+        422 => json_response("Validation failed.", schema_ref("ErrorEnvelope"))
       }
     }
   end
@@ -1121,6 +1150,89 @@ defmodule PingitServerWeb.ApiSpec do
             type: :string,
             description:
               "IANA time zone, e.g. Europe/Berlin. Defaults to the user's profile time zone."
+          }
+        }
+      },
+      "PlacesCandidatesRequest" => %Schema{
+        title: "PlacesCandidatesRequest",
+        type: :object,
+        required: [:areas, :place_categories],
+        additionalProperties: false,
+        properties: %{
+          areas: %Schema{
+            type: :array,
+            minItems: 1,
+            maxItems: 9,
+            items: %Schema{type: :string, pattern: "^[0-9b-hjkmnp-z]{5}$"},
+            description: "Unique geohash5 area keys (lowercase). Duplicates are answered once."
+          },
+          place_categories: %Schema{
+            type: :array,
+            minItems: 1,
+            maxItems: 5,
+            items: %Schema{
+              type: :string,
+              enum: [
+                "grocery_store",
+                "pharmacy",
+                "hardware_store",
+                "bank",
+                "post_office",
+                "fuel_station",
+                "restaurant",
+                "cafe",
+                "electronics_store",
+                "pet_store"
+              ]
+            }
+          }
+        }
+      },
+      "PlacesCandidatesResponse" => %Schema{
+        title: "PlacesCandidatesResponse",
+        type: :object,
+        required: [:areas],
+        properties: %{
+          areas: %Schema{
+            type: :array,
+            description: "One entry per requested area, in request order.",
+            items: %Schema{
+              type: :object,
+              required: [:area, :status, :places],
+              properties: %{
+                area: %Schema{type: :string},
+                status: %Schema{type: :string, enum: ["fresh"]},
+                places: %Schema{type: :array, items: schema_ref("PlaceCandidate")}
+              }
+            }
+          }
+        }
+      },
+      "PlaceCandidate" => %Schema{
+        title: "PlaceCandidate",
+        type: :object,
+        required: [
+          :id,
+          :provider,
+          :provider_place_id,
+          :lat,
+          :lng,
+          :name,
+          :categories,
+          :coords_expire_at
+        ],
+        properties: %{
+          id: %Schema{type: :string, description: "Stable id, `<provider>:<provider_place_id>`."},
+          provider: %Schema{type: :string, enum: ["fixture"]},
+          provider_place_id: %Schema{type: :string},
+          lat: %Schema{type: :number, description: "The place's coordinates, never the user's."},
+          lng: %Schema{type: :number},
+          name: %Schema{type: :string},
+          categories: %Schema{type: :array, items: %Schema{type: :string}},
+          coords_expire_at: %Schema{
+            type: :string,
+            nullable: true,
+            description: "Always null for the fixture provider."
           }
         }
       },

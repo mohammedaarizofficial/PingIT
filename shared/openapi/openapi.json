@@ -467,6 +467,135 @@
         "title": "MeResponse",
         "type": "object"
       },
+      "PlaceCandidate": {
+        "properties": {
+          "categories": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "coords_expire_at": {
+            "description": "Always null for the fixture provider.",
+            "nullable": true,
+            "type": "string"
+          },
+          "id": {
+            "description": "Stable id, `<provider>:<provider_place_id>`.",
+            "type": "string"
+          },
+          "lat": {
+            "description": "The place's coordinates, never the user's.",
+            "type": "number"
+          },
+          "lng": {
+            "type": "number"
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "fixture"
+            ],
+            "type": "string"
+          },
+          "provider_place_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "provider",
+          "provider_place_id",
+          "lat",
+          "lng",
+          "name",
+          "categories",
+          "coords_expire_at"
+        ],
+        "title": "PlaceCandidate",
+        "type": "object"
+      },
+      "PlacesCandidatesRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "areas": {
+            "description": "Unique geohash5 area keys (lowercase). Duplicates are answered once.",
+            "items": {
+              "pattern": "^[0-9b-hjkmnp-z]{5}$",
+              "type": "string"
+            },
+            "maxItems": 9,
+            "minItems": 1,
+            "type": "array"
+          },
+          "place_categories": {
+            "items": {
+              "enum": [
+                "grocery_store",
+                "pharmacy",
+                "hardware_store",
+                "bank",
+                "post_office",
+                "fuel_station",
+                "restaurant",
+                "cafe",
+                "electronics_store",
+                "pet_store"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "minItems": 1,
+            "type": "array"
+          }
+        },
+        "required": [
+          "areas",
+          "place_categories"
+        ],
+        "title": "PlacesCandidatesRequest",
+        "type": "object"
+      },
+      "PlacesCandidatesResponse": {
+        "properties": {
+          "areas": {
+            "description": "One entry per requested area, in request order.",
+            "items": {
+              "properties": {
+                "area": {
+                  "type": "string"
+                },
+                "places": {
+                  "items": {
+                    "$ref": "#/components/schemas/PlaceCandidate"
+                  },
+                  "type": "array"
+                },
+                "status": {
+                  "enum": [
+                    "fresh"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "area",
+                "status",
+                "places"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "areas"
+        ],
+        "title": "PlacesCandidatesResponse",
+        "type": "object"
+      },
       "ProfileUpdateRequest": {
         "additionalProperties": false,
         "description": "Every property is optional; an empty object changes nothing. Keys other than these three, including server-owned fields, are rejected with 422.",
@@ -1605,6 +1734,63 @@
         "summary": "Designate the reminder device",
         "tags": [
           "user"
+        ]
+      }
+    },
+    "/api/v1/places/candidates": {
+      "post": {
+        "callbacks": {},
+        "deprecated": false,
+        "description": "Requires the bearer token and `X-Device-Id`. The phone sends coarse geohash5 area keys (at most 9) and reminder categories (at most 5). The backend returns matching fixture places, at most 20 in total across the response. It stores nothing. The request must not contain coordinates: `lat` and `lng` are rejected with 422. The phone selects regions and registers geofences itself.",
+        "operationId": "placesCandidates",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/DeviceId"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlacesCandidatesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlacesCandidatesResponse"
+                }
+              }
+            },
+            "description": "Candidates grouped by area."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Validation failed."
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Candidate places for location reminders (fixture provider)",
+        "tags": [
+          "places"
         ]
       }
     },
